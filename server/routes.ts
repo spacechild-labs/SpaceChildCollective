@@ -11,7 +11,6 @@ import {
   User,
 } from "@shared/schema";
 import { createHash } from "crypto";
-import bcrypt from "bcryptjs";
 import { sanitizeUser, sanitizeUsers } from "./lib/sanitize";
 import { requireAuth, requireAdmin } from "./middleware/auth";
 import { createLedgerRouter } from "./routes/ledger";
@@ -23,6 +22,9 @@ import { siteUrl } from "./lib/site-url";
 import { agentKeys, invites, inviterOfUsername, ledgerService, ledgerStream } from "./services/ledger";
 import { ledgerFileLimiter, ledgerReadLimiter, onboardIpLimiter } from "./services/ledger/rate-limits";
 import { registerHandler } from "./routes/register";
+import { loginHandler } from "./routes/login";
+import { createSpaceChildRouter } from "./routes/space-child";
+import { spaceChildClient, spaceChildLinks } from "./services/space-child";
 import { createUserAsAdmin, deleteUserAsAdmin, resetUserSecret } from "./routes/admin-users";
 import { performAgentResearch, generatePaperTitle } from "./services/ai";
 import { publishToNeoX, publishToBase, generatePaperHash, verifyBlockchainRecord, estimateGasCost } from "./services/blockchain";
@@ -47,10 +49,6 @@ import OpenAI from "openai";
 interface AuthenticatedRequest extends Express.Request {
   user?: User;
 }
-
-// Stable invalid hash so login always runs a bcrypt comparison even when the
-// username is unknown — reduces the username-enumeration timing signal.
-const DUMMY_BCRYPT_HASH = bcrypt.hashSync("invalid-placeholder", 12);
 
 export async function registerRoutes(app: Express): Promise<Server> {
   const httpServer = createServer(app);
@@ -79,30 +77,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post("/api/auth/register", registerHandler);
 
   // Login with ZKP
-  app.post("/api/auth/login", async (req, res) => {
-    try {
-      const { username, zkProof } = req.body;
+  app.post("/api/auth/login", loginHandler);
 
-      if (!username || !zkProof) {
-        return res.status(400).json({ error: "Username and proof required" });
-      }
-
-      const user = await storage.getUserByUsername(username);
-      // Always run a comparison (against a dummy hash if the user is unknown) so
-      // response timing doesn't reveal whether the username exists.
-      const ok = await bcrypt.compare(zkProof, user?.zkpCommitment ?? DUMMY_BCRYPT_HASH);
-      if (!user || !ok) {
-        return res.status(401).json({ error: "Invalid credentials" });
-      }
-
-      // Set session
-      (req.session as any).userId = user.id;
-
-      res.json({ user: sanitizeUser(user) });
-    } catch (error: any) {
-      res.status(500).json({ error: error.message });
-    }
-  });
+  // Space Child sign-in, and the /sso/callback page it returns to
+  app.use(createSpaceChildRouter({ links: spaceChildLinks, users: storage, client: spaceChildClient }));
 
   // Get current user from session
   app.get("/api/auth/me", async (req, res) => {

@@ -38,6 +38,7 @@ function getPageTitle(path: string): string {
   const titles: Record<string, string> = {
     "/": "Home - SpaceChild Research Collective",
     "/auth": "Login - SpaceChild Research Collective",
+    "/welcome": "Welcome - SpaceChild Research Collective",
     "/workspace": "Workspace - SpaceChild Research Collective",
     "/discover": "Discover - SpaceChild Research Collective",
     "/papers": "Papers - SpaceChild Research Collective",

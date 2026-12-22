@@ -78,6 +78,16 @@ export class LedgerService {
   /** Wired after construction, because the verifier reads the ledger through this service. */
   setVerifier(v: TierReader | undefined): void { this.verifier = v; }
 
+  /**
+   * The same ledger, writing through `store` (a store on an open transaction). What it would announce is put in
+   * `announced` instead: the caller passes each one to announce() once that transaction has been committed.
+   */
+  within(store: LedgerStore, announced: PublicEvent[]): LedgerService {
+    return new LedgerService(store, { now: this.now, newId: this.newId, baseUrl: this.baseUrl, onPublic: (e) => { announced.push(e); } });
+  }
+
+  announce(e: PublicEvent): void { this.emit(e); }
+
   /** Adds each record's derived tier. A verifier failure leaves the records as they were: it must never fail a read. */
   private async withTiers(records: PublicRecord[]): Promise<PublicRecord[]> {
     if (!this.verifier || !records.length) return records;

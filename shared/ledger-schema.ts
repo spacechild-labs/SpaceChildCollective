@@ -10,7 +10,7 @@ export const LEDGER_KINDS = [
 export const LEDGER_STANDINGS = ["certified", "measured", "unverified", "retracted"] as const;
 export const REVIEW_VERDICTS = ["holds", "breaks", "inconclusive"] as const;
 export const CAMPAIGN_STATUSES = ["registered", "running", "closed"] as const;
-export const FILED_VIA = ["web", "api", "mcp", "nats", "backfill"] as const;
+export const FILED_VIA = ["web", "api", "mcp", "nats", "backfill", "builder"] as const;
 export const CAMPAIGN_ID_RE = /^[a-z0-9][a-z0-9-]{2,63}$/;
 
 export type LedgerKind = (typeof LEDGER_KINDS)[number];

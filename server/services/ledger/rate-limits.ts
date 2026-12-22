@@ -72,6 +72,13 @@ export class KeyBudget {
     w.count += 1;
     return true;
   }
+
+  /** Seconds until this key's window ends. */
+  retryAfter(bucket: "file" | "read", keyId: string): number {
+    const w = this.windows.get(bucket + ":" + keyId);
+    const windowMs = bucket === "file" ? 60 * 60 * 1000 : 60 * 1000;
+    return w ? Math.max(1, Math.ceil((w.start + windowMs - this.now()) / 1000)) : 1;
+  }
 }
 
 export const mcpKeyBudget = new KeyBudget();
