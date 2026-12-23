@@ -10,6 +10,9 @@ const INVITE_ROUTE = /^\/api\/ledger\/(?:onboard|invites)\/?$/i;
 /** Ledger reads: a signed-in viewer's response can carry held titles, which must not sit in operator logs. */
 const LEDGER_PATH = /^\/api\/ledger(\/|$)/i;
 
+/** Space Child sign-in answers show the person's address, which must never be written to a log. */
+const SPACE_CHILD_PATH = /^\/api\/auth\/space-child(\/|$)/i;
+
 /** True when a JSON body carries a credential that must never reach logs. */
 export function bodyHasSecret(body: unknown): boolean {
   return !!body && typeof body === "object" && Object.prototype.hasOwnProperty.call(body, "secret");
@@ -37,6 +40,8 @@ export function apiLogger(write: (line: string) => void): RequestHandler {
       let line = `${req.method} ${path} ${res.statusCode} in ${Date.now() - start}ms`;
       if (captured && req.method === "GET" && LEDGER_PATH.test(path)) {
         line += " :: [body not logged: ledger read]";
+      } else if (captured && SPACE_CHILD_PATH.test(path)) {
+        line += " :: [body not logged]";
       } else if (captured) {
         line += neverLogBody || bodyHasSecret(captured) ? " :: [redacted: response may contain a secret]" : ` :: ${JSON.stringify(captured)}`;
       }

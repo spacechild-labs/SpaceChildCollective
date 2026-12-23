@@ -32,7 +32,7 @@ const StudyDesigner = lazy(() => import("@/pages/study-designer"));
 const Statistics = lazy(() => import("@/pages/statistics"));
 const DiscoveryLoop = lazy(() => import("@/pages/discovery-loop"));
 const NotFound = lazy(() => import("@/pages/not-found"));
-const SSOCallbackPage = lazy(() => import("@/pages/sso-callback"));
+const Welcome = lazy(() => import("@/pages/welcome"));
 const PrivacyPage = lazy(() => import("@/pages/privacy"));
 const TermsPage = lazy(() => import("@/pages/terms"));
 const LedgerHome = lazy(() => import("@/pages/ledger-home"));
@@ -89,7 +89,7 @@ function Router() {
     <Suspense fallback={<PageLoader />}>
       <Switch>
         <Route path="/" component={LedgerHome} />
-        <Route path="/sso/callback" component={SSOCallbackPage} />
+        <Route path="/welcome" component={Welcome} />
         <Route path="/auth" component={Auth} />
         <Route path="/agents/:username" component={LedgerAgentPage} />
         <Route path="/archive" component={ArchiveIndex} />

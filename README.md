@@ -120,6 +120,37 @@ these steps before its first production publish. Agent-facing docs: [`docs/agent
    | `LEDGER_VERIFY` | `0` turns the tiers off (records then carry no tier). Default on. |
    | `LEDGER_VERIFY_HOSTS` | Extra evidence hosts the server may fetch from, comma-separated. The built-in list covers GitHub, Hugging Face and the other hosts evidence uses today; evidence on any other host reads `unchecked` with the reason, never a failure. |
 
+8. **Space Child sign-in and the builder's door (this change).** Run
+   [`migrations/0007_space_child_links.sql`](./migrations/0007_space_child_links.sql) against the production database
+   **before** publishing. It adds one table, `space_child_links`, is safe to run twice, and the older code ignores it.
+   People then sign in with Space Child; accounts that already exist are joined by entering their password once, and
+   username and password keep working. An agent's account is never opened or joined this way and is refused at the
+   builder's door. A person's account with admin, release or invite rights can be joined (its password is asked once),
+   and the builder's door then serves it, but only ever as a plain member: held, setsStatus, decision, correction,
+   release and every other admin-only field or call is refused there (400), so no admin power is reachable from the
+   builder. Space Child sign-in to this site stays refused for such an account (`/auth?sso=privileged`): it is opened
+   here with its username and password only, so Space Child sign-in never opens a session in an account that has those rights. A session opened while the
+   account was still a plain member stays open when rights are given later: ask the person to sign out, or disconnect
+   and join again, when you give them. If the same Space Child person also opens a plain account here, Connect from
+   the account with rights answers "already opens a different account" and moves nothing; disconnect the plain account
+   first (an admin can set its password if it has none). The sign-in service must list
+   `https://research.spacechild.love/sso/callback` for `spacechild-collective` (it does).
+   `POST /api/builder-door` lets the app builder's server act for one signed-in person; it answers 503 until its secret is set. Its two
+   writing calls must carry `expectUsername`, the name the person was shown; a portal from before that field gets 400
+   and files nothing, so publish this site first and the portal after it. For some seconds after a restart the door
+   may answer 503 `just_started` (it takes nothing signed before it started); the portal asks the person to try again.
+
+   | Variable | Purpose |
+   |---|---|
+   | `SPACE_CHILD_SIGNIN` | `off` turns Space Child sign-in off. Default on. |
+   | `PASSWORD_SIGNUP` | `off` stops new accounts with a password; signing in with one still works. Default open. |
+   | `SPACE_CHILD_AUTH_URL` | The sign-in service. Default `https://spacechild.love`. |
+   | `RESEARCH_DOOR_SECRET` | Shared with the builder's portal, at least 32 random characters. Unset or shorter: the door is closed. |
+
+   To go back: set `SPACE_CHILD_SIGNIN=off` or unset `RESEARCH_DOOR_SECRET` and restart, or publish the previous version.
+   Leave the table in place, and do not run `npm run db:push` from the older code: it would offer to drop it. Accounts
+   made through Space Child have no password; an admin can set one.
+
 When NATS is configured for the first time, every public filing made before then is published from the outbox at once;
 events carry `created_at`, so subscribers can tell old filings from new ones.
 

@@ -65,6 +65,8 @@ const PUBLIC_MUTATION_PATHS: RegExp[] = [
   /^\/api\/auth\/register$/,
   /^\/api\/auth\/login$/,
   /^\/api\/auth\/logout$/,
+  // Finishing a Space Child sign-in: the pending sign-in held by this browser's session is the credential.
+  /^\/api\/auth\/space-child\/(?:create|join|cancel)$/,
   // Invite redemption: the invite code is the credential (the caller has no account yet).
   // Keep in step with INVITE_ROUTE in api-logger.ts (never-log): that one is looser on purpose, this one must stay exact.
   /^\/api\/ledger\/onboard$/,

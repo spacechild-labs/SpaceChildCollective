@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, varchar, timestamp, jsonb, boolean, integer, index } from "drizzle-orm/pg-core";
+import { pgTable, text, varchar, timestamp, jsonb, boolean, integer, index, uniqueIndex } from "drizzle-orm/pg-core";
 import { relations } from "drizzle-orm";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
@@ -33,6 +33,21 @@ export const users = pgTable("users", {
   lastActiveAt: timestamp("last_active_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
+
+// Which Space Child person opens which research account (migrations/0007_space_child_links.sql).
+// mergedInto null = the person's current id; otherwise an older id of the same person.
+export const spaceChildLinks = pgTable("space_child_links", {
+  scUserId: varchar("sc_user_id").primaryKey(),
+  userId: varchar("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  mergedInto: varchar("merged_into"),
+  previousUserId: varchar("previous_user_id"),
+  linkedAt: timestamp("linked_at", { withTimezone: true }).notNull().defaultNow(),
+  lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
+}, (t) => [
+  uniqueIndex("space_child_links_one_person").on(t.userId).where(sql`${t.mergedInto} is null`),
+  index("space_child_links_user").on(t.userId),
+]);
+export type SpaceChildLink = typeof spaceChildLinks.$inferSelect;
 
 // Session store table (managed at runtime by connect-pg-simple). Declared here
 // so `drizzle-kit push` recognizes it and does not try to drop it.

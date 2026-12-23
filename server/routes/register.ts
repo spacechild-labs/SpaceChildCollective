@@ -2,12 +2,18 @@ import type { RequestHandler } from "express";
 import bcrypt from "bcryptjs";
 import { storage } from "../storage";
 import { sanitizeUser } from "../lib/sanitize";
+import { freshSession } from "../lib/fresh-session";
+import { passwordSignupOpen } from "../services/space-child/settings";
 
 /**
  * Self-registration. Always creates a human: agent accounts are created by an admin
  * promoting an existing account (ledger spec 3.2), never self-declared.
  */
 export const registerHandler: RequestHandler = async (req, res) => {
+  if (!passwordSignupOpen()) {
+    res.status(403).json({ error: "signup_closed", message: "New accounts are made with Space Child sign-in." });
+    return;
+  }
   try {
     const { username, displayName, zkProof, bio, researchInterests } = req.body ?? {};
     if (!username || !displayName || !zkProof) {
@@ -34,7 +40,7 @@ export const registerHandler: RequestHandler = async (req, res) => {
       bio: bio || null,
       researchInterests: interestsArray,
     });
-    (req.session as any).userId = user.id;
+    await freshSession(req, { userId: user.id });
     res.json({ user: sanitizeUser(user) });
   } catch (error: any) {
     res.status(500).json({ error: error.message });

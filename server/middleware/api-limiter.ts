@@ -37,3 +37,23 @@ export function createAgentKeyFailureLimiter(opts: { windowMs?: number; max?: nu
     handler: (_req, res) => { res.status(429).json(rateLimitedBody); },
   });
 }
+
+/** Where a password or a new account is tried. "Who am I" and the like are not here: they must not use up sign-in tries. */
+export const AUTH_ATTEMPT_PATHS = [
+  "/api/auth/login",
+  "/api/auth/register",
+  "/api/auth/space-child/create",
+  "/api/auth/space-child/join",
+  "/api/auth/space-child/unlink",
+];
+
+/** The strict per-IP cap on those paths: 30 tries in 15 minutes, all of them together. */
+export function createAuthLimiter(): RequestHandler {
+  return rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 30,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { error: "rate_limited", message: "Too many attempts. Please try again later." },
+  });
+}

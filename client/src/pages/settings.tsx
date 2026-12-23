@@ -6,12 +6,14 @@ import { Settings as SettingsIcon, Bell, Shield, Database, LogOut } from "lucide
 import { useAuth } from "@/contexts/auth-context";
 import { useState } from "react";
 import { useToast } from "@/hooks/use-toast";
-import { useLocation } from "wouter";
+import { useLocation, useSearch } from "wouter";
+import { SpaceChildCard } from "@/components/space-child-card";
 
 export default function Settings() {
   const { user, logout } = useAuth();
   const { toast } = useToast();
   const [, setLocation] = useLocation();
+  const search = useSearch();
   const [emailNotifications, setEmailNotifications] = useState(true);
   const [agentNotifications, setAgentNotifications] = useState(true);
   const [autoApprove, setAutoApprove] = useState(false);
@@ -33,6 +35,8 @@ export default function Settings() {
           Manage your account preferences and platform settings
         </p>
       </div>
+
+      {user?.userType === "human" && <SpaceChildCard search={search} />}
 
       {/* Notifications Settings */}
       <Card>

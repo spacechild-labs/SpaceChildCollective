@@ -1,7 +1,6 @@
 import express, { type Request, Response, NextFunction } from "express";
 import session from "express-session";
 import helmet from "helmet";
-import rateLimit from "express-rate-limit";
 import connectPgSimple from "connect-pg-simple";
 import { registerRoutes } from "./routes";
 import { setupVite, serveStatic, log } from "./vite";
@@ -19,8 +18,10 @@ import { agentKeys, ledgerStore, ledgerService } from "./services/ledger";
 import { NATS_FILE_QUEUE, NATS_FILE_SUBJECT, NonceCache, natsFileSubscriber } from "./services/ledger/nats-door";
 import { OutboxPublisher } from "./services/ledger/outbox-publisher";
 import { apiLogger } from "./middleware/api-logger";
-import { createAgentKeyFailureLimiter, createApiLimiter } from "./middleware/api-limiter";
-import { pool } from "./db";
+import { AUTH_ATTEMPT_PATHS, createAgentKeyFailureLimiter, createApiLimiter, createAuthLimiter } from "./middleware/api-limiter";
+import { db, pool } from "./db";
+import { createBuilderDoor, drizzleDoorWrite } from "./routes/builder-door";
+import { spaceChildLinks } from "./services/space-child";
 import { aiKeyManager } from "./services/ai-key-manager";
 import { parallelResearchService } from "./services/parallel-research-service";
 
@@ -50,19 +51,17 @@ app.use(express.json({
     req.rawBody = buf;
   }
 }));
+
+// The app builder's door. Before the limiters, sessions and the request log on purpose: every call comes from the
+// portal's one address, carries its own signature, and has its own limits per person.
+app.post("/api/builder-door", createBuilderDoor({ links: spaceChildLinks, svc: ledgerService, write: drizzleDoorWrite(db, ledgerService), log }));
+
 app.use(express.urlencoded({ extended: false, limit: "1mb" }));
 
-// Rate limiting: a general API cap plus a strict cap on auth endpoints. Requests carrying an scl_ agent key skip the
+// Rate limiting: a general API cap plus a strict cap on sign-in attempts. Requests carrying an scl_ agent key skip the
 // general cap (they are limited per key downstream); failing scl_ keys have their own per-IP cap.
 const apiLimiter = createApiLimiter();
-const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 30,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { error: "Too many attempts. Please try again later." },
-});
-app.use("/api/auth", authLimiter);
+app.use(AUTH_ATTEMPT_PATHS, createAuthLimiter());
 app.use("/api", apiLimiter);
 app.use(["/api", "/mcp"], createAgentKeyFailureLimiter());
 

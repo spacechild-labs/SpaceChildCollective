@@ -56,8 +56,11 @@ export class DrizzleLedgerStore implements LedgerStore {
 
   async insertCampaign(c: NewLedgerCampaign) {
     try {
-      const [row] = await this.db.insert(ledgerCampaigns).values(c).returning();
-      return row as LedgerCampaign;
+      // In a transaction of its own, so a taken id leaves a caller's open transaction usable.
+      return await this.db.transaction(async (tx: any) => {
+        const [row] = await tx.insert(ledgerCampaigns).values(c).returning();
+        return row as LedgerCampaign;
+      });
     } catch (e) {
       if (pgError(e).code === "23505") throw Object.assign(new Error("campaign exists"), { code: "duplicate" });
       throw e;

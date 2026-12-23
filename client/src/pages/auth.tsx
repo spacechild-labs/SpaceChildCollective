@@ -1,21 +1,21 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Shield, Sparkles } from "lucide-react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { useAuth } from "@/contexts/auth-context";
-import { useLocation } from "wouter";
+import { useLocation, useSearch } from "wouter";
+import { secretProof } from "@/lib/ledger-form";
+import { authNotice, startHref } from "@/lib/space-child-view";
 import { useToast } from "@/hooks/use-toast";
 
 const loginSchema = z.object({
   username: z.string().min(3, "Username must be at least 3 characters"),
-  zkpSecret: z.string().min(8, "Secret must be at least 8 characters"),
+  zkpSecret: z.string().min(8, "Password must be at least 8 characters"),
   displayName: z.string().optional(),
   bio: z.string().optional(),
   researchInterests: z.string().optional(),
@@ -24,14 +24,29 @@ const loginSchema = z.object({
 const registerSchema = z.object({
   username: z.string().min(3, "Username must be at least 3 characters"),
   displayName: z.string().min(2, "Display name required"),
-  zkpSecret: z.string().min(8, "Secret must be at least 8 characters"),
+  zkpSecret: z.string().min(8, "Password must be at least 8 characters"),
   bio: z.string().optional(),
   researchInterests: z.string().optional(),
 });
 
 type AuthFormValues = z.infer<typeof registerSchema>;
 
+export interface AuthOptions { spaceChild: boolean; passwordSignup: boolean }
+
 export default function Auth() {
+  const [options, setOptions] = useState<AuthOptions | null>(null);
+  const search = useSearch();
+  useEffect(() => {
+    fetch("/api/auth/options", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : Promise.reject()))
+      // Not answering: the password form is the one thing that needs nothing else.
+      .then(setOptions).catch(() => setOptions({ spaceChild: false, passwordSignup: false }));
+  }, []);
+  return options ? <AuthView options={options} notice={authNotice(search)} /> : null;
+}
+
+export function AuthView({ options, notice }: { options: AuthOptions; notice: string | null }) {
+  const [showPassword, setShowPassword] = useState(!options.spaceChild);
   const [isLogin, setIsLogin] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const { register, login } = useAuth();
@@ -52,18 +67,14 @@ export default function Auth() {
   const onSubmit = async (values: AuthFormValues) => {
     setIsSubmitting(true);
     try {
-      // Simple ZKP: hash the secret for commitment
-      const encoder = new TextEncoder();
-      const data = encoder.encode(values.zkpSecret);
-      const hashBuffer = await crypto.subtle.digest('SHA-256', data);
-      const hashArray = Array.from(new Uint8Array(hashBuffer));
-      const zkProof = hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+      // The password itself never leaves the browser: only its hash is sent.
+      const zkProof = await secretProof(values.zkpSecret);
 
       if (isLogin) {
         await login(values.username, zkProof);
         toast({
           title: "Welcome back!",
-          description: "Successfully authenticated with zero-knowledge proof.",
+          description: "You are signed in.",
         });
       } else {
         await register(
@@ -76,7 +87,7 @@ export default function Auth() {
         );
         toast({
           title: "Account created!",
-          description: "Your consciousness-aware profile has been created.",
+          description: "You are signed in.",
         });
       }
       setLocation("/");
@@ -102,29 +113,32 @@ export default function Auth() {
       <div className="relative w-full max-w-2xl">
         <div className="text-center mb-8">
           <h1 className="font-display text-4xl font-light mb-2">
-            {isLogin ? "Welcome Back" : "Join the Collective"}
+            {isLogin ? "Sign in" : "Make an account"}
           </h1>
-          <p className="text-muted-foreground">
-            {isLogin 
-              ? "Authenticate with zero-knowledge proof" 
-              : "Create your consciousness-aware account"}
-          </p>
+          <p>SpaceChild Research Collective</p>
         </div>
 
+        {notice && (
+          <p role="alert" className="mb-4 rounded-md bg-muted p-3 text-center text-sm" data-testid="text-sso-notice">{notice}</p>
+        )}
+
         <Card className="shadow-2xl backdrop-blur-sm bg-card/95">
-          <CardHeader className="space-y-1">
-            <CardTitle className="flex items-center gap-2">
-              <Shield className="h-5 w-5 text-primary" />
-              Zero-Knowledge Proof Authentication
-            </CardTitle>
-            <CardDescription>
-              {isLogin 
-                ? "Your credentials are never stored in plaintext. Prove your identity without revealing your secret." 
-                : "We use ZKP to protect your privacy. Your secret generates a commitment stored securely."}
-            </CardDescription>
-          </CardHeader>
-          
-          <CardContent>
+          {options.spaceChild && (
+            <CardHeader className="space-y-3">
+              <Button asChild size="lg" className="w-full">
+                <a href={startHref({ intent: "signin" })} data-testid="button-space-child">Sign in with Space Child</a>
+              </Button>
+              {!showPassword && (
+                <Button type="button" variant="ghost" onClick={() => setShowPassword(true)} data-testid="button-use-password">
+                  Use a username and password
+                </Button>
+              )}
+            </CardHeader>
+          )}
+
+          {showPassword && (
+          <CardContent className={options.spaceChild ? "" : "pt-6"}>
+            <CardTitle className="mb-4 text-base">{isLogin ? "Use a username and password" : "Make an account with a password"}</CardTitle>
             <Form {...form}>
               <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
                 <FormField
@@ -135,7 +149,7 @@ export default function Auth() {
                       <FormLabel>Username</FormLabel>
                       <FormControl>
                         <Input 
-                          placeholder="consciousness_explorer" 
+                          autoComplete="username"
                           data-testid="input-username"
                           {...field} 
                         />
@@ -213,20 +227,16 @@ export default function Auth() {
                   name="zkpSecret"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>ZKP Secret</FormLabel>
+                      <FormLabel>Password</FormLabel>
                       <FormControl>
                         <Input 
                           type="password"
-                          placeholder="Your secret passphrase" 
+                          autoComplete={isLogin ? "current-password" : "new-password"}
                           data-testid="input-zkp-secret"
                           {...field} 
                         />
                       </FormControl>
-                      <FormDescription>
-                        {isLogin 
-                          ? "Enter your secret to generate proof of identity" 
-                          : "This generates your cryptographic commitment. Keep it safe!"}
-                      </FormDescription>
+                      {!isLogin && <FormDescription>Keep it safe. At least 8 characters.</FormDescription>}
                       <FormMessage />
                     </FormItem>
                   )}
@@ -239,13 +249,12 @@ export default function Auth() {
                   disabled={isSubmitting}
                   data-testid="button-auth-submit"
                 >
-                  <Sparkles className="mr-2 h-5 w-5" />
-                  {isSubmitting ? "Processing..." : isLogin ? "Authenticate" : "Create Account"}
+                  {isSubmitting ? "One moment..." : isLogin ? "Sign in" : "Make my account"}
                 </Button>
               </form>
             </Form>
 
-            <div className="mt-6 text-center">
+            {options.passwordSignup && <div className="mt-6 text-center">
               <Button
                 variant="ghost"
                 onClick={() => {
@@ -258,8 +267,9 @@ export default function Auth() {
                   ? "Need an account? Sign up" 
                   : "Already have an account? Log in"}
               </Button>
-            </div>
+            </div>}
           </CardContent>
+          )}
         </Card>
 
         {/* Sacred Geometry Background Decoration */}
