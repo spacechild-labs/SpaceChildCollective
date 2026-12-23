@@ -128,6 +128,11 @@ export class LedgerService {
     return Boolean(c && c.ownerId === actor.id);
   }
 
+  /** How the record this account filed earlier under a clientRef came in; undefined when there is none. Changes nothing. */
+  async filedViaOf(authorId: string, clientRef: string): Promise<FiledVia | undefined> {
+    return (await this.store.findByClientRef(authorId, clientRef))?.filedVia;
+  }
+
   async file(actor: Actor, input: unknown, via: FiledVia): Promise<{ record: PublicRecord; created: boolean }> {
     const parsed = recordInputSchema.safeParse(input);
     if (!parsed.success) throw inputError(parsed.error);

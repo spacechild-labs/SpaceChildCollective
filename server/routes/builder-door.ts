@@ -10,13 +10,15 @@ import { NonceCache } from "../services/ledger/nats-door";
 import { KeyBudget } from "../services/ledger/rate-limits";
 import { actorFromUser, type LedgerService, type PublicEvent } from "../services/ledger/service";
 import { LedgerError, MAX_LIST_LIMIT, type Actor } from "../services/ledger/types";
-import { barred, drizzleAccountLock, type SpaceChildLinks } from "../services/space-child/links";
+import { drizzleAccountLock, isAgent, type SpaceChildLinks } from "../services/space-child/links";
 import { SC_ID_RE } from "../services/space-child/settings";
 
 /**
  * POST /api/builder-door: the app builder's server (the portal) acts here for one person, named by Space Child id.
- * It can never name a research account, make one, or use admin rights: an agent's account and an account with admin,
- * release or invite rights are refused on every call. Closed while RESEARCH_DOOR_SECRET is unset.
+ * It can never name a research account, make one, or use admin rights. An agent's account is refused on every call.
+ * A person's account with admin, release or invite rights is served, but only ever as a plain member: every call acts
+ * as role "user" without release rights, and held, setsStatus, decision, correction, release and every other
+ * admin-only field or operation is refused as invalid input (400). Closed while RESEARCH_DOOR_SECRET is unset.
  *
  * The two writing calls also carry expectUsername: the name the person was shown on the review. It is compared with
  * the account the id opens in the same step as the write (see DoorWrite), and the answer is 409 account_changed, with
@@ -193,6 +195,10 @@ export function createBuilderDoor(deps: DoorDeps): RequestHandler {
         const parsed = recordInputSchema.safeParse(p.record);
         if (!parsed.success) throw invalid(parsed.error);
         const r = parsed.data;
+        // A reference first used on the site is never taken up here: the ledger would answer with that record and
+        // apply its status decision again, and a record filed on the site can carry one.
+        const earlier = r.clientRef ? await svc.filedViaOf(actor.id, r.clientRef) : undefined;
+        if (earlier && earlier !== "builder") throw new DoorError(409, "client_ref_reused", "This was already filed, with different text.");
         const { record, created } = await svc.file(actor, r, "builder");
         // The ledger answers a repeated clientRef with the first record, even when the text is different.
         const same = created || (record.campaignId === r.campaignId && record.kind === r.kind && record.title === r.title
@@ -237,12 +243,11 @@ export function createBuilderDoor(deps: DoorDeps): RequestHandler {
       spend(op === "file" || op === "campaign.create" ? "file" : "read", user?.id ?? `sc:${p.scUserId}`);
       const usable = (u: User | undefined): User => {
         if (!u) throw new DoorError(404, "no_account");
-        const why = barred(u);
-        if (why) throw new DoorError(403, why === "agent" ? "account_not_human" : "account_privileged");
+        if (isAgent(u)) throw new DoorError(403, "account_not_human");
         return u;
       };
       const first = usable(user);
-      // Only plain members get this far; said again here so that nothing below can act with more.
+      // Whatever rights the account has on the site, it acts here as a plain member and nothing more.
       const member = (u: User) => actorFromUser({ id: u.id, username: u.username, userType: "human", role: "user", canRelease: false });
       if (p.op === "file" || p.op === "campaign.create") {
         // Looked up again, now in the same step as the write: the person may have been joined to another account

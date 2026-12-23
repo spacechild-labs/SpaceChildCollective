@@ -106,16 +106,25 @@ function describeDoorSql(name: string, open: () => Promise<Sql>, parallel: boole
       expect((await call("file", { record: rec() }, "omar")).json).toMatchObject({ created: true, record: { authorUsername: "omar" } });
     });
 
-    it("an account given admin, release or invite rights is refused, and nothing is written", async () => {
-      const before = await counts();
-      for (const rights of ["role = 'admin'", "can_release = true", "can_invite = true"]) {
+    it("an account given admin, release or invite rights still files, as a plain member, and sign-in stays shut", async () => {
+      const rightsList = ["role = 'admin'", "can_release = true", "can_invite = true"];
+      for (const [i, rights] of rightsList.entries()) {
         await s.db.execute(sql.raw(`UPDATE users SET role = 'user', can_release = false, can_invite = false`));
         await s.db.execute(sql.raw(`UPDATE users SET ${rights} WHERE username = 'nora'`));
-        expect([rights, await call("file", { record: rec() })]).toEqual([rights, { status: 403, json: { error: "account_privileged" } }]);
-        expect(await call("campaign.create", { campaign: { id: "waves", title: "Waves" } })).toEqual({ status: 403, json: { error: "account_privileged" } });
+        const before = await counts();
+        for (const bad of [{ held: true }, { setsStatus: "closed" }, { kind: "decision" }, { kind: "correction" }, { correctsId: "x" }]) {
+          const r = await call("file", { record: rec(bad) });
+          expect([rights, bad, r.status, r.json.error]).toEqual([rights, bad, 400, "invalid_input"]);
+        }
+        expect(await counts()).toEqual(before);
+        expect([rights, (await call("file", { record: rec() })).json]).toMatchObject([rights, { created: true, record: { authorUsername: "nora" } }]);
+        expect((await call("campaign.create", { campaign: { id: `waves${i}`, title: "Waves" } })).json).toMatchObject({ created: true, campaign: { ownerUsername: "nora" } });
+        // The name the person saw is still checked.
+        expect(await call("file", { record: rec() }, "omar")).toEqual({ status: 409, json: { error: "account_changed" } });
+        expect(await counts()).toEqual({ records: before.records + 1, outbox: before.outbox + 1, campaigns: before.campaigns + 1 });
         expect((await links.resolve(NORA, [])).kind).toBe("privileged");
       }
-      expect(await counts()).toEqual(before);
+      expect(Number((await s.db.execute(sql.raw("SELECT count(*)::int AS n FROM ledger_records WHERE held OR sets_status IS NOT NULL"))).rows[0].n)).toBe(0);
     });
 
     it("starts a research project once; a taken address leaves the step usable", async () => {

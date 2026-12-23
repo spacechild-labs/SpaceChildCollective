@@ -45,9 +45,8 @@ export function safeReturn(raw: unknown): string {
   return typeof raw === "string" && raw.length <= 200 && /^\/(?!\/)[^\\\x00-\x1f]*$/.test(raw) ? raw : "/";
 }
 
+/** A person's account, whatever its rights: the kind that can be joined. An agent's never is. */
 const isHuman = (u: User | undefined): u is User => u?.userType === "human";
-/** A person's plain account: the only kind Space Child sign-in opens or joins. */
-const joinable = (u: User | undefined): u is User => !barred(u);
 
 export function createSpaceChildRouter({ links, users, client, pending = new PendingSignIns(), now = () => Date.now() }: SpaceChildDeps): Router {
   const r = Router();
@@ -78,7 +77,7 @@ export function createSpaceChildRouter({ links, users, client, pending = new Pen
     if (!spaceChildSigninOn()) return back(res, "off");
     const intent: SignInIntent = req.query.intent === "join" ? "join" : "signin";
     const me = await sessionUser(req);
-    if (intent === "join" && !joinable(me)) return res.redirect(302, isHuman(me) ? "/settings?sso=privileged" : "/auth");
+    if (intent === "join" && !isHuman(me)) return res.redirect(302, "/auth");
     const state = randomBytes(32).toString("hex");
     req.session.sc = {
       state, intent, returnTo: safeReturn(req.query.return), userId: intent === "join" ? me!.id : null, exp: now() + START_TTL_MS,
@@ -113,8 +112,12 @@ export function createSpaceChildRouter({ links, users, client, pending = new Pen
     if (typeof code !== "string" || !code || code.length > 2000) return back(res, "declined");
 
     const person = await client.person(code);
-    const found = await links.resolve(person.id, person.mergedIds);
-    if (found.kind === "agent" || found.kind === "privileged") return back(res, found.kind);
+    // Connect in Settings: the account signed in at this browser (checked above) is found whatever its rights.
+    const joining = sc.intent === "join";
+    const found = await links.resolve(person.id, person.mergedIds, joining ? sc.userId ?? undefined : undefined);
+    if (found.kind === "agent") return back(res, "agent");
+    if (found.kind === "other") return res.redirect(302, "/settings?sso=other_account");
+    if (found.kind === "privileged") return joining ? res.redirect(302, "/settings?sso=other_account") : back(res, "privileged");
 
     if (found.kind === "account") {
       const other = found.displaced[0]?.username;
@@ -124,14 +127,18 @@ export function createSpaceChildRouter({ links, users, client, pending = new Pen
         if (other) { req.session.scOtherAccount = other; await saveSession(req); }
         return res.redirect(302, "/settings?sso=joined");
       }
+      // Said again at the one place a session is opened without a password: never an agent's account, never one with
+      // admin, release or invite rights. The account is read again, so rights given a moment ago count.
+      const why = barred(await users.getUser(found.user.id));
+      if (why) return back(res, why);
       await freshSession(req, { userId: found.user.id, ...(other ? { scOtherAccount: other } : {}) });
       return res.redirect(302, other ? "/settings" : sc.returnTo);
     }
 
     const me = await sessionUser(req);
-    const canJoin = joinable(me) && !(await links.currentLink(me.id));
+    const canJoin = isHuman(me) && !(await links.currentLink(me.id));
     if (!canJoin && sc.intent === "join") {
-      return isHuman(me) ? res.redirect(302, `/settings?sso=${joinable(me) ? "account_linked" : "privileged"}`) : back(res, "agent");
+      return isHuman(me) ? res.redirect(302, "/settings?sso=account_linked") : back(res, "agent");
     }
     await wait(req, person, canJoin ? me!.id : null, sc.returnTo);
     res.redirect(302, "/welcome");
@@ -161,7 +168,7 @@ export function createSpaceChildRouter({ links, users, client, pending = new Pen
       already_linked: [409, "That Space Child account already opens an account here. Sign in with Space Child."],
       account_linked: [409, "This account is already joined to another Space Child account."],
       agent_account: [403, "That account belongs to an agent. People cannot sign in to it this way."],
-      privileged_account: [403, "That account has admin, release or invite rights here. It is opened with its username and password only."],
+      privileged_account: [403, "That Space Child account is joined to an account with admin, release or invite rights here. Sign in to it with its username and password."],
       username_taken: [409, "That username is taken. Pick another."],
     } as Record<string, [number, string]>)[reason];
     res.status(status).json({ error: reason, message });
@@ -209,7 +216,7 @@ export function createSpaceChildRouter({ links, users, client, pending = new Pen
     const user = await users.getUserByUsername(parsed.data.username);
     const ok = await proofMatches(user, parsed.data.zkProof);
     if (!ok || !user || (p.boundUserId && user.id !== p.boundUserId)) return wrongDetails(res);
-    if (!joinable(user)) return linkProblem(res, isHuman(user) ? "privileged_account" : "agent_account");
+    if (!isHuman(user)) return linkProblem(res, "agent_account");
     const joined = await links.join(p.scUserId, p.mergedIds, user.id);
     if (!joined.ok) return linkProblem(res, joined.reason);
     pending.delete(req.session.scPendingId);
@@ -223,7 +230,8 @@ export function createSpaceChildRouter({ links, users, client, pending = new Pen
     const link = await links.currentLink(me.id);
     const otherAccount = req.session.scOtherAccount ?? null;
     if (otherAccount) { delete req.session.scOtherAccount; await saveSession(req); }
-    res.json({ connected: Boolean(link), linkedAt: link?.linkedAt.toISOString() ?? null, otherAccount });
+    // siteSignIn false: the account has admin, release or invite rights, so Space Child sign-in does not open it here.
+    res.json({ connected: Boolean(link), linkedAt: link?.linkedAt.toISOString() ?? null, otherAccount, siteSignIn: !barred(me) });
   }));
 
   r.post("/api/auth/space-child/unlink", jsonOnly, handle(async (req, res) => {

@@ -4,23 +4,30 @@ import { spaceChildLinks, users, type InsertUser, type SpaceChildLink, type User
 export type Resolved =
   | { kind: "none" }
   | { kind: "agent" }
-  /** The account has admin, release or invite rights: it is opened with its password only. */
+  /** The account has admin, release or invite rights: Space Child sign-in does not open it, its password does. */
   | { kind: "privileged" }
+  /** Connect from an account with such rights, and the person's ids already open a different account. Nothing is changed. */
+  | { kind: "other" }
   /** `displaced`: other accounts whose Space Child id was merged into this person just now. They keep their records. */
   | { kind: "account"; user: User; displaced: User[] };
 
 export type CreateResult = { ok: true; user: User } | { ok: false; reason: "already_linked" | "agent_account" | "privileged_account" | "username_taken" };
 export type JoinResult = { ok: true } | { ok: false; reason: "already_linked" | "agent_account" | "privileged_account" | "account_linked" };
 
+/** An agent's account is never joined to a Space Child person, opened by Space Child sign-in, or used from the builder. */
+export const isAgent = (u: User | undefined): boolean => !u || u.userType !== "human";
+
 /**
- * Why an account is never opened by Space Child sign-in, joined to a Space Child person, or used from the builder;
- * null when it may be. Checked at every use, not only at the join: rights and kind can change later.
+ * Why Space Child sign-in does not open a session in an account; null when it may. A person's account with admin,
+ * release or invite rights can be joined (with its password) and is served at the builder's door as a plain member,
+ * but a Space Child account alone never opens it on this site. Checked at every sign-in, not only at the join: rights
+ * and kind can change later.
  */
 export function barred(u: User | undefined): "agent" | "privileged" | null {
-  if (!u || u.userType !== "human") return "agent";
-  return u.role === "admin" || u.canRelease || u.canInvite ? "privileged" : null;
+  if (isAgent(u)) return "agent";
+  return u!.role === "admin" || u!.canRelease || u!.canInvite ? "privileged" : null;
 }
-const reasonFor = { agent: "agent_account", privileged: "privileged_account", account: "already_linked" } as const;
+const reasonFor = { agent: "agent_account", privileged: "privileged_account", account: "already_linked", other: "already_linked" } as const;
 
 /** The few reads and writes the rules below need, all inside one locked transaction. */
 export interface LinkTx {
@@ -48,7 +55,7 @@ export class SpaceChildLinks {
   /** `run` changes links, one at a time. `read` only looks, and does not wait for them. */
   constructor(private readonly run: RunLinkTx, private readonly read: RunLinkTx = run) {}
 
-  /** The account an id opens, current or older id alike. Callers must check barred(): kind and rights can change later. */
+  /** The account an id is joined to, current or older id alike. Callers must check isAgent(), and barred() before a session: kind and rights can change later. */
   accountFor(scUserId: string): Promise<User | undefined> {
     return this.read(async (tx) => {
       const row = await tx.row(scUserId);
@@ -60,25 +67,44 @@ export class SpaceChildLinks {
     return this.read((tx) => tx.currentOf(userId));
   }
 
-  /** Finds the person's account at sign-in, and follows accounts merged at spacechild.love. */
-  resolve(scUserId: string, mergedIds: string[]): Promise<Resolved> {
-    return this.run((tx) => this.resolveIn(tx, scUserId, mergedIds));
+  /**
+   * Finds the person's account at sign-in, and follows accounts merged at spacechild.love.
+   * `own` is the account already signed in at this browser, when its holder is connecting it (never at a plain
+   * sign-in): that one account is found even when it has admin, release or invite rights. Any other such account is
+   * answered as "privileged" and nothing is changed. For such an `own` account no id is ever moved from, or to, a
+   * different account: when any of the person's ids opens another account the answer is "other" and nothing is changed.
+   */
+  resolve(scUserId: string, mergedIds: string[], own?: string): Promise<Resolved> {
+    return this.run((tx) => this.resolveIn(tx, scUserId, mergedIds, own));
   }
 
-  private async resolveIn(tx: LinkTx, id: string, mergedIds: string[]): Promise<Resolved> {
+  private async resolveIn(tx: LinkTx, id: string, mergedIds: string[], own?: string): Promise<Resolved> {
+    const bar = (u: User | undefined) => {
+      const why = barred(u);
+      return why === "privileged" && u!.id === own ? null : why;
+    };
     const merged = mergedIds.filter((m) => m !== id);
+    if (own && barred(await tx.user(own)) === "privileged") {
+      // Following a merge here would take a plain account's ids (it may have no password anyone knows, so no other
+      // way in), or hand this account's id to the plain one. The holder disconnects one of the two first.
+      for (const i of [id, ...merged]) {
+        const r = await tx.row(i);
+        if (!r || r.userId === own) continue;
+        return { kind: isAgent(await tx.user(r.userId)) ? "agent" : "other" };
+      }
+    }
     const row = await tx.row(id);
     let user: User | undefined;
     if (row) {
       user = await tx.user(row.userId);
-      const why = barred(user);
+      const why = bar(user);
       if (!user || why) return { kind: why ?? "agent" };
       if (row.mergedInto) return { kind: "account", user, displaced: [] };
     } else {
       let why: "agent" | "privileged" | undefined;
       for (const r of await tx.currentRows(merged)) {
         const u = await tx.user(r.userId);
-        const no = barred(u);
+        const no = bar(u);
         if (u && !no) { user = u; break; }
         why ??= no ?? "agent";
       }
@@ -116,11 +142,13 @@ export class SpaceChildLinks {
     }
   }
 
-  /** Joins an existing account to this person. The caller has checked that account's password. */
+  /**
+   * Joins an existing account to this person. The caller has checked that account's password. A person's account with
+   * admin, release or invite rights may be joined; an agent's never.
+   */
   join(id: string, mergedIds: string[], userId: string): Promise<JoinResult> {
     return this.run(async (tx): Promise<JoinResult> => {
-      const why = barred(await tx.user(userId));
-      if (why) return { ok: false, reason: reasonFor[why] };
+      if (isAgent(await tx.user(userId))) return { ok: false, reason: "agent_account" };
       const found = await this.resolveIn(tx, id, mergedIds);
       if (found.kind !== "none") return { ok: false, reason: reasonFor[found.kind] };
       if (await tx.currentOf(userId)) return { ok: false, reason: "account_linked" };

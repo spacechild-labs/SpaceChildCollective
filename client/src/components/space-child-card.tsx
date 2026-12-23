@@ -6,7 +6,8 @@ import { Label } from "@/components/ui/label";
 import { secretProof } from "@/lib/ledger-form";
 import { postJson, settingsNotice, startHref } from "@/lib/space-child-view";
 
-export interface SpaceChildStatus { connected: boolean; linkedAt: string | null; otherAccount: string | null }
+/** `siteSignIn` false: the account has admin, release or invite rights, so Space Child sign-in does not open it on this site. */
+export interface SpaceChildStatus { connected: boolean; linkedAt: string | null; otherAccount: string | null; siteSignIn?: boolean }
 
 export function SpaceChildCardView({ status, canConnect, notice, error, busy, asking, onAsk, onDisconnect }: {
   status: SpaceChildStatus; canConnect: boolean; notice: string | null; error: string | null; busy: boolean; asking: boolean;
@@ -25,6 +26,12 @@ export function SpaceChildCardView({ status, canConnect, notice, error, busy, as
         {status.otherAccount && (
           <p role="status" className="text-sm break-words" data-testid="text-other-account">
             Your other account {status.otherAccount} is still there. Its password still works if it had one.
+          </p>
+        )}
+        {status.siteSignIn === false && (
+          <p className="text-sm text-muted-foreground" data-testid="text-site-sign-in-off">
+            This account has admin, release or invite rights here, so Space Child sign-in does not open it on this site: keep
+            using your username and password. Once connected, the SCRC button in the app builder works with it, as a plain member.
           </p>
         )}
         {status.connected ? (

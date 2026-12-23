@@ -144,17 +144,70 @@ describe("who may call", () => {
     expect(await call("me")).toEqual({ status: 403, json: { error: "account_not_human" } });
   });
 
-  it("refuses an account with admin, release or invite rights on every call, and files nothing for it", async () => {
-    const campaign = { id: "waves", title: "Waves", summary: "", links: [] };
-    for (const rights of [{ role: "admin" }, { canRelease: true }, { canInvite: true }] as const) {
+  it("serves an account with admin, release or invite rights, but only ever as a plain member", async () => {
+    const plain = { id: omar.id, username: "omar", userType: "human" as const, role: "user" as const, canRelease: false };
+    const hidden = await svc.file(plain, { campaignId: "clouds", kind: "note", title: "SECRET", held: true }, "web");
+    for (const [i, rights] of ([{ role: "admin" }, { canRelease: true }, { canInvite: true }] as const).entries()) {
       Object.assign(nora, { role: "user", canRelease: false, canInvite: false }, rights);
-      for (const [op, rest] of [["me", {}], ["campaigns", {}], ["campaign", { campaignId: "tides" }], ["record", { recordId: "0".repeat(26) }],
-        ["file", { record: rec() }], ["campaign.create", { campaign }]] as const) {
-        expect([op, await call(op, rest)]).toEqual([op, { status: 403, json: { error: "account_privileged" } }]);
+      // The answer says nothing about the account's rights.
+      expect(await call("me")).toEqual({ status: 200, json: { account: { username: "nora", displayName: "Nora" } } });
+      expect((await call("campaigns")).json.campaigns).toHaveLength(2 + i);
+      // Read as a visitor: a record held for approval stays hidden, whatever the account may see on the site.
+      expect(await call("record", { recordId: hidden.record.id })).toEqual({ status: 404, json: { error: "not_found" } });
+      expect((await call("campaign", { campaignId: "clouds" })).json.records).toEqual([]);
+      // No admin power has a way in: each of these is refused before anything is looked at.
+      for (const [op, rest] of [["release", { recordId: hidden.record.id }], ["file", { record: rec({ held: true }) }],
+        ["file", { record: rec({ setsStatus: "closed" }) }], ["file", { record: rec({ kind: "decision" }) }],
+        ["file", { record: rec({ kind: "correction" }) }], ["file", { record: rec({ correctsId: hidden.record.id }) }],
+        ["file", { record: rec({ released: true }) }], ["file", { record: rec({ role: "admin" }) }],
+        ["me", { role: "admin" }], ["campaign.create", { campaign: { id: `x${i}`, title: "X", status: "closed" } }],
+        ["campaign.create", { campaign: { id: `x${i}`, title: "X", ownerUsername: "omar" } }]] as const) {
+        const r = await call(op, rest);
+        expect([op, rest, r.status, r.json.error]).toEqual([op, rest, 400, "invalid_input"]);
       }
+      const before = await records();
+      expect((await call("file", { record: rec() })).json).toMatchObject({ created: true, record: { authorUsername: "nora" } });
+      expect((await call("campaign.create", { campaign: { id: `waves${i}`, title: "Waves", summary: "", links: [] } })).json)
+        .toMatchObject({ created: true, campaign: { ownerUsername: "nora" } });
+      expect(await records()).toBe(before + 1);
     }
-    expect(await records()).toBe(0);
-    expect(await svc.getCampaignView(null, "waves")).toBeNull();
+    // What was filed is what a plain member files: nothing held, nothing that sets a status.
+    const filed = (await store.listRecords({ limit: 200 }, { includeHeld: true })).filter((r) => r.title === "It held");
+    expect(filed.map((r) => [r.kind, Boolean(r.held), r.setsStatus ?? null])).toEqual(Array(3).fill(["result", false, null]));
+    expect((await svc.getCampaignView(null, "clouds"))?.campaign.status).toBe((await svc.getCampaignView(null, "tides"))?.campaign.status);
+  });
+
+  it("hands the ledger a plain member, never the account's own rights", async () => {
+    const file = vi.spyOn(svc, "file");
+    const create = vi.spyOn(svc, "createCampaign");
+    const plain = { id: nora.id, username: "nora", userType: "human", role: "user", canRelease: false };
+    for (const [i, rights] of ([{ role: "admin" }, { canRelease: true }, { canInvite: true }, { role: "admin", canRelease: true, canInvite: true }] as const).entries()) {
+      Object.assign(nora, { role: "user", canRelease: false, canInvite: false }, rights);
+      expect((await call("file", { record: rec() })).json.created).toBe(true);
+      expect((await call("campaign.create", { campaign: { id: `sands${i}`, title: "Sands", summary: "", links: [] } })).json.created).toBe(true);
+      expect(file.mock.calls.at(-1)![0]).toEqual(plain);
+      expect(create.mock.calls.at(-1)![0]).toEqual(plain);
+    }
+    expect(file).toHaveBeenCalledTimes(4);
+    expect(create).toHaveBeenCalledTimes(4);
+  });
+
+  it("a reference first used on the site is refused, and an old status decision is not applied again", async () => {
+    nora.role = "admin";
+    const admin = { id: nora.id, username: "nora", userType: "human" as const, role: "admin" as const, canRelease: false };
+    const status = async () => (await svc.getCampaignView(null, "clouds"))?.campaign.status;
+    const clientRef = ref();
+    // On the site, as admin, with a reference in the builder's form: a decision that closes somebody else's project.
+    await svc.file(admin, { campaignId: "clouds", kind: "decision", title: "Closed", setsStatus: "closed", clientRef }, "web");
+    expect(await status()).toBe("closed");
+    clock += 1000;
+    await svc.file(admin, { campaignId: "clouds", kind: "decision", title: "Open again", setsStatus: "running" }, "web");
+    expect(await status()).toBe("running");
+    const before = await records();
+    const r = await call("file", { record: rec({ campaignId: "clouds", clientRef }) });
+    expect(r).toEqual({ status: 409, json: { error: "client_ref_reused", message: "This was already filed, with different text." } });
+    expect(await status()).toBe("running");
+    expect(await records()).toBe(before);
   });
 
   it("refuses unknown operations and fields", async () => {
@@ -344,16 +397,17 @@ describe("the name the person was shown (expectUsername)", () => {
     expect(order).toEqual(["written", "joined"]);
   });
 
-  it("an account disconnected or turned into an agent after the first look is refused at the write", async () => {
+  it("an account disconnected or turned into an agent after the first look is refused at the write; one given admin rights files as a plain member", async () => {
     afterFirstLook = () => db.store.unlink(nora.id, "sid");
     expect(await call("file", { record: rec() })).toEqual({ status: 404, json: { error: "no_account" } });
     await db.store.join(NORA, [], nora.id);
     afterFirstLook = async () => { nora.userType = "agent"; };
     expect(await call("file", { record: rec() })).toEqual({ status: 403, json: { error: "account_not_human" } });
     nora.userType = "human";
-    afterFirstLook = async () => { nora.role = "admin"; };
-    expect(await call("file", { record: rec() })).toEqual({ status: 403, json: { error: "account_privileged" } });
     expect(await records()).toBe(0);
+    afterFirstLook = async () => { nora.role = "admin"; };
+    expect((await call("file", { record: rec() })).json).toMatchObject({ created: true, record: { authorUsername: "nora" } });
+    expect(await records()).toBe(1);
   });
 });
 

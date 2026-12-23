@@ -224,6 +224,50 @@ describe("coming back", () => {
     expect((await browser().login("nora", NORA_PROOF)).status).toBe(200);
   });
 
+  it("looks at the account's rights once more, fresh, right before the session: whatever the link lookup answered", async () => {
+    const u = nora();
+    await db.store.join("A", [], u.id);
+    const resolve = vi.spyOn(db.store, "resolve");
+    for (const rights of [{ role: "admin" }, { canRelease: true }, { canInvite: true }, { userType: "agent" }] as const) {
+      // The lookup answers with the account as it was a moment ago, a plain member; it has just been given rights.
+      const stale = { ...u, userType: "human", role: "user", canRelease: false, canInvite: false };
+      resolve.mockResolvedValueOnce({ kind: "account", user: stale, displaced: [] });
+      Object.assign(u, { userType: "human", role: "user", canRelease: false, canInvite: false }, rights);
+      const b = browser();
+      expect((await b.signIn(provider.code("A"))).to).toBe(`/auth?sso=${"userType" in rights ? "agent" : "privileged"}`);
+      expect(await b.me()).toBeNull();
+    }
+    // And a lookup that wrongly hands back an account with rights opens nothing either.
+    Object.assign(u, { userType: "human", role: "admin" });
+    resolve.mockResolvedValueOnce({ kind: "account", user: { ...u }, displaced: [] });
+    const b = browser();
+    expect((await b.signIn(provider.code("A"))).to).toBe("/auth?sso=privileged");
+    expect(await b.me()).toBeNull();
+    expect(resolve).toHaveBeenCalledTimes(5);
+  });
+
+  it("Connect from an account with rights, when the same Space Child person also opens a plain account: nothing moves", async () => {
+    const q = "?intent=join&return=/settings";
+    for (const bossFirst of [true, false]) {
+      db.users.clear(); db.links.clear();
+      const boss = db.addUser({ username: "boss", zkpCommitment: hash(NORA_PROOF), role: "admin" });
+      const plain = db.addUser({ username: "plain" });
+      if (bossFirst) await db.store.join("Q", [], boss.id);
+      await db.store.join("M", [], plain.id);
+      if (!bossFirst) await db.store.join("Q", [], boss.id);
+      const s = browser();
+      await s.login("boss", NORA_PROOF);
+      expect((await s.signIn(provider.code("R", { mergedIds: ["Q", "M"] }), q)).to).toBe("/settings?sso=other_account");
+      expect(await s.me()).toBe("boss");
+      expect([db.links.get("Q")?.userId, db.links.get("M")?.userId, db.links.has("R")]).toEqual([boss.id, plain.id, false]);
+      expect([db.links.get("Q")?.mergedInto, db.links.get("M")?.mergedInto]).toEqual([null, null]);
+      // The plain account is still opened by its own Space Child id.
+      const p = browser();
+      expect((await p.signIn(provider.code("M"))).to).toBe("/");
+      expect(await p.me()).toBe("plain");
+    }
+  });
+
   it("follows a merge and names the other account once", async () => {
     await db.store.join("A", [], nora().id);
     await db.store.join("B", [], db.addUser({ username: "omar" }).id);
@@ -285,21 +329,46 @@ describe("a new visitor", () => {
     expect((await browser().login("nora", NORA_PROOF)).status).toBe(200);
   });
 
-  it("cannot join an account with admin, release or invite rights, even with its password", async () => {
+  it("joins an account with admin, release or invite rights with its password; Space Child alone still never opens it", async () => {
     for (const [i, rights] of ([{ role: "admin" }, { canRelease: true }, { canInvite: true }] as const).entries()) {
-      db.addUser({ username: `boss${i}`, zkpCommitment: hash(NORA_PROOF), ...rights });
-      const b = await waiting();
+      const boss = db.addUser({ username: `boss${i}`, zkpCommitment: hash(NORA_PROOF), ...rights });
+      const b = await waiting(`P${i}`);
       // The password comes first: a wrong one learns nothing about the account.
       expect((await b.post(`${S}/join`, { username: `boss${i}`, zkProof: OMAR_PROOF })).json.error).toBe("wrong_details");
-      const r = await b.post(`${S}/join`, { username: `boss${i}`, zkProof: NORA_PROOF });
-      expect([r.status, r.json.error]).toEqual([403, "privileged_account"]);
-      expect(await b.me()).toBeNull();
-      // Signed in with the password, Connect in Settings is refused before the person is sent anywhere.
+      expect(db.links.size).toBe(i * 3);
+      // Joined, and signed in: the password was entered just now.
+      expect((await b.post(`${S}/join`, { username: `boss${i}`, zkProof: NORA_PROOF })).status).toBe(200);
+      expect(await b.me()).toBe(`boss${i}`);
+      expect(db.links.get(`P${i}`)?.userId).toBe(boss.id);
+      // From then on Space Child alone opens no session in it.
+      const c = browser();
+      expect((await c.signIn(provider.code(`P${i}`))).to).toBe("/auth?sso=privileged");
+      expect(await c.me()).toBeNull();
+
+      // Connect in Settings, signed in with the password: the same join page, and the password once more.
+      const chief = db.addUser({ username: `chief${i}`, zkpCommitment: hash(NORA_PROOF), ...rights });
       const s = browser();
-      await s.login(`boss${i}`, NORA_PROOF);
-      expect((await s.get(`${S}/start?intent=join`)).to).toBe("/settings?sso=privileged");
+      await s.login(`chief${i}`, NORA_PROOF);
+      const q = "?intent=join&return=/settings";
+      expect((await s.signIn(provider.code(`Q${i}`), q)).to).toBe("/welcome");
+      expect((await s.get(`${S}/pending`)).json).toMatchObject({ intent: "join", username: `chief${i}` });
+      expect((await s.post(`${S}/join`, { username: `chief${i}`, zkProof: NORA_PROOF })).status).toBe(200);
+      expect((await s.get(`${S}/status`)).json).toMatchObject({ connected: true, siteSignIn: false });
+      // Connect again says so; a Space Child account merged with the joined one is followed for its holder only.
+      expect((await s.signIn(provider.code(`Q${i}`), q)).to).toBe("/settings?sso=joined");
+      expect((await browser().signIn(provider.code(`R${i}`, { mergedIds: [`Q${i}`] }))).to).toBe("/auth?sso=privileged");
+      expect(db.links.has(`R${i}`)).toBe(false);
+      expect((await s.signIn(provider.code(`R${i}`, { mergedIds: [`Q${i}`] }), q)).to).toBe("/settings?sso=joined");
+      expect(db.links.get(`R${i}`)?.userId).toBe(chief.id);
+      expect(await s.me()).toBe(`chief${i}`);
+      // Somebody else, signed in to their own account, connecting with that person: told it opens another account.
+      const o = browser();
+      db.addUser({ username: `plain${i}`, zkpCommitment: hash(OMAR_PROOF) });
+      await o.login(`plain${i}`, OMAR_PROOF);
+      expect((await o.signIn(provider.code(`R${i}`), q)).to).toBe("/settings?sso=other_account");
+      expect(await o.me()).toBe(`plain${i}`);
+      expect((await browser().signIn(provider.code(`R${i}`))).to).toBe("/auth?sso=privileged");
     }
-    expect(db.links.size).toBe(0);
   });
 
   it("cannot join an agent account or one joined to somebody else", async () => {

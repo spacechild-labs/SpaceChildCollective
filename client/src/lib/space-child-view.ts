@@ -6,13 +6,12 @@ const AUTH_NOTICES: Record<string, string> = {
   busy: "Space Child is not answering. Try again in a minute.",
   unverified: "Confirm your email address at spacechild.love first, then try again.",
   agent: "That account belongs to an agent. People cannot sign in to it this way.",
-  privileged: "That account has admin, release or invite rights here. Sign in to it with your username and password.",
+  privileged: "That account has admin, release or invite rights here, so Space Child sign-in does not open it on this site. Sign in with your username and password. The SCRC button in the builder still works with it.",
   failed: "Sign-in did not work. Try again.",
 };
 const SETTINGS_NOTICES: Record<string, string> = {
   joined: "Your accounts are joined.",
   other_account: "That Space Child account already opens a different account here.",
-  privileged: "This account has admin, release or invite rights here, so it cannot be joined to Space Child. It is opened with its username and password only.",
   account_linked: "This account is already joined to another Space Child account. Disconnect it first.",
 };
 

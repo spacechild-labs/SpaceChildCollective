@@ -124,8 +124,16 @@ these steps before its first production publish. Agent-facing docs: [`docs/agent
    [`migrations/0007_space_child_links.sql`](./migrations/0007_space_child_links.sql) against the production database
    **before** publishing. It adds one table, `space_child_links`, is safe to run twice, and the older code ignores it.
    People then sign in with Space Child; accounts that already exist are joined by entering their password once, and
-   username and password keep working. An agent's account, and an account with admin, release or invite rights, is
-   never opened or joined this way and is refused at the builder's door: it keeps its username and password. The sign-in service must list
+   username and password keep working. An agent's account is never opened or joined this way and is refused at the
+   builder's door. A person's account with admin, release or invite rights can be joined (its password is asked once),
+   and the builder's door then serves it, but only ever as a plain member: held, setsStatus, decision, correction,
+   release and every other admin-only field or call is refused there (400), so no admin power is reachable from the
+   builder. Space Child sign-in to this site stays refused for such an account (`/auth?sso=privileged`): it is opened
+   here with its username and password only, so Space Child sign-in never opens a session in an account that has those rights. A session opened while the
+   account was still a plain member stays open when rights are given later: ask the person to sign out, or disconnect
+   and join again, when you give them. If the same Space Child person also opens a plain account here, Connect from
+   the account with rights answers "already opens a different account" and moves nothing; disconnect the plain account
+   first (an admin can set its password if it has none). The sign-in service must list
    `https://research.spacechild.love/sso/callback` for `spacechild-collective` (it does).
    `POST /api/builder-door` lets the app builder's server act for one signed-in person; it answers 503 until its secret is set. Its two
    writing calls must carry `expectUsername`, the name the person was shown; a portal from before that field gets 400

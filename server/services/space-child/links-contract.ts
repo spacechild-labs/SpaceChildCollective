@@ -127,27 +127,70 @@ export function describeLinksContract(name: string, make: () => Promise<LinkFixt
       expect(await f.rows()).toHaveLength(1);
     });
 
-    it("never opens or joins an account with admin, release or invite rights, whenever it got them", async () => {
+    it("joins an account with admin, release or invite rights, but sign-in never opens it, whenever it got them", async () => {
       const f = await make();
       for (const [i, rights] of ([{ role: "admin" }, { canRelease: true }, { canInvite: true }] as const).entries()) {
         const boss = await f.addUser(`boss${i}`, rights);
-        expect(await f.links.join("A", [], boss.id)).toEqual({ ok: false, reason: "privileged_account" });
-        expect(await f.rows()).toHaveLength(0);
-        const u = await f.addUser(`nora${i}`);
-        await f.links.join("A", [], u.id);
-        await f.change(u.id, rights);
+        expect(await f.links.join("A", [], boss.id)).toEqual({ ok: true });
+        expect((await f.links.accountFor("A"))?.username).toBe(`boss${i}`);
+        expect((await f.links.currentLink(boss.id))?.scUserId).toBe("A");
+        // Sign-in does not open it, nor through a Space Child account merged into another one later, and looking changes nothing.
         expect(await account(f, "A")).toBe("privileged");
-        // Nor through a Space Child account merged into another one later.
         expect(await account(f, "B", ["A"])).toBe("privileged");
         expect(await f.links.create("B", ["A"], member(`new${i}`))).toEqual({ ok: false, reason: "privileged_account" });
-        expect(await f.rows()).toHaveLength(1);
         expect(await f.hasUser(`new${i}`)).toBe(false);
+        expect(await f.rows()).toHaveLength(1);
+        // One account a person still: nobody else joins that person, and the account joins nobody else.
+        const other = await f.addUser(`other${i}`);
+        expect(await f.links.join("A", [], other.id)).toEqual({ ok: false, reason: "privileged_account" });
+        expect(await f.links.join("Z", [], boss.id)).toEqual({ ok: false, reason: "account_linked" });
+        // Only the holder, already signed in to that account, is shown it; a merged id is then followed.
+        expect((await f.links.resolve("B", ["A"], other.id)).kind).toBe("privileged");
+        expect(await f.rows()).toHaveLength(1);
+        const own = await f.links.resolve("B", ["A"], boss.id);
+        expect(own.kind === "account" && own.user.username).toBe(`boss${i}`);
+        for (const id of ["A", "B"]) expect((await f.links.accountFor(id))?.username).toBe(`boss${i}`);
+        expect(await account(f, "B")).toBe("privileged");
+        // Rights given after the join stop sign-in too.
+        const u = await f.addUser(`nora${i}`);
+        await f.links.join("N", [], u.id);
+        expect(await account(f, "N")).toBe(`nora${i}`);
+        await f.change(u.id, rights);
+        expect(await account(f, "N")).toBe("privileged");
         // A merged person with a plain account too is given that one.
         const plain = await f.addUser(`plain${i}`);
         await f.links.join("C", [], plain.id);
-        expect(await account(f, "D", ["A", "C"])).toBe(`plain${i}`);
+        expect(await account(f, "D", ["N", "C"])).toBe(`plain${i}`);
         await f.links.unlink(plain.id, "keep");
+        await f.links.unlink(boss.id, "keep");
         expect(await f.rows()).toHaveLength(0);
+      }
+    });
+
+    it("one merged person with a plain account and one with rights: Connect from the one with rights moves nothing, in either link order", async () => {
+      for (const [i, rights] of ([{ role: "admin" }, { canRelease: true }, { canInvite: true }] as const).entries()) {
+        for (const bossFirst of [true, false]) {
+          const f = await make();
+          const [boss, plain] = [await f.addUser(`boss${i}`, rights), await f.addUser(`plain${i}`)];
+          if (bossFirst) await f.links.join("Q", [], boss.id);
+          await f.links.join("M", [], plain.id);
+          if (!bossFirst) await f.links.join("Q", [], boss.id);
+          const before = structuredClone(await f.rows());
+          // Q and M were merged into R at spacechild.love; the holder presses Connect, signed in to the account with rights.
+          for (const [id, merged] of [["R", ["Q", "M"]], ["R", ["M", "Q"]], ["Q", ["M"]], ["M", ["Q"]], ["M", []]] as const) {
+            expect([id, (await f.links.resolve(id, [...merged], boss.id)).kind]).toEqual([id, "other"]);
+          }
+          expect(await f.rows()).toEqual(before);
+          // The plain account, which may have no password anyone knows, is still opened by its own id, and the
+          // account with rights is still the one the builder finds for its id.
+          expect(await account(f, "M")).toBe(`plain${i}`);
+          expect((await f.links.accountFor("Q"))?.username).toBe(`boss${i}`);
+          expect((await f.links.accountFor("R"))).toBeUndefined();
+          // Once the plain account is disconnected, Connect follows the merge for the holder.
+          await f.links.unlink(plain.id, "keep");
+          const own = await f.links.resolve("R", ["Q", "M"], boss.id);
+          expect(own.kind === "account" && [own.user.username, own.displaced]).toEqual([`boss${i}`, []]);
+        }
       }
     });
 
