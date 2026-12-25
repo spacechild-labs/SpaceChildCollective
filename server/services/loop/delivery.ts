@@ -4,6 +4,7 @@ import type { Delivery, DistributionChannel, Finding } from "@shared/schema";
 import { loopStorage } from "../../loop-storage";
 import { storage } from "../../storage";
 import { openFields } from "../../lib/secretbox";
+import { postPublic, publicUrlProblem } from "../../lib/public-fetch";
 import { siteUrl } from "../../lib/site-url";
 import { connectionRegistry } from "../../websocket";
 import { publishToBase, publishToNeoX } from "../blockchain";
@@ -20,6 +21,9 @@ import { planRfMessage, rfTxRequest, type RfChannelConfig } from "../kannaka/rf"
  * ledger. Every outbound webhook body is HMAC-signed so consumers can verify
  * it came from this collective and can send signed feedback back.
  */
+
+/** These act with the collective's own means (its programs, its bus account, its wallet, its station): an admin sets them up. */
+export const ADMIN_CHANNEL_KINDS: ReadonlyArray<DistributionChannel["kind"]> = ["kannaka", "nats", "blockchain", "rf"];
 
 export const SECRET_CONFIG_FIELDS = ["secret", "password", "token"] as const;
 
@@ -121,7 +125,8 @@ export function findingAsText(f: Finding): string {
 
 const webhookAdapter: Adapter = async (_channel, _finding, envelope, config) => {
   const url = String(config.url ?? "");
-  if (!/^https?:\/\//.test(url)) return { ok: false, error: "webhook url missing or not http(s)", retryable: false };
+  const problem = publicUrlProblem(url);
+  if (problem) return { ok: false, error: problem, retryable: false };
   const body = JSON.stringify(envelope);
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -130,17 +135,13 @@ const webhookAdapter: Adapter = async (_channel, _finding, envelope, config) => 
     "X-SpaceChild-Delivery": envelope.deliveryId,
   };
   if (config.secret) headers["X-SpaceChild-Signature"] = signBody(String(config.secret), body);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), Number(config.timeoutMs ?? 10_000));
   try {
-    const res = await fetch(url, { method: "POST", headers, body, signal: controller.signal });
-    const text = (await res.text()).slice(0, 500);
-    if (!res.ok) return { ok: false, error: `HTTP ${res.status}: ${text}`, retryable: res.status >= 500 || res.status === 429 };
+    const res = await postPublic(url, { headers, body, timeoutMs: config.timeoutMs });
+    const text = res.text.slice(0, 500);
+    if (res.status < 200 || res.status > 299) return { ok: false, error: `HTTP ${res.status}: ${text}`, retryable: res.status >= 500 || res.status === 429 };
     return { ok: true, receipt: { status: res.status, body: text } };
   } catch (err: any) {
     return { ok: false, error: String(err?.message ?? err), retryable: true };
-  } finally {
-    clearTimeout(timer);
   }
 };
 
@@ -158,8 +159,9 @@ function runCommand(bin: string, args: string[], timeoutMs: number): Promise<{ c
 
 /** Deliver into a Kannaka HRM memory via the CLI (`kannaka remember`). */
 const kannakaAdapter: Adapter = async (_channel, finding, _envelope, config) => {
-  const bin = String(config.bin || process.env.KANNAKA_BIN || "");
-  if (!bin) return { ok: false, error: "kannaka binary not configured (channel config.bin or KANNAKA_BIN)", retryable: false };
+  // Which program runs is the host's to say, never a channel's.
+  const bin = String(process.env.KANNAKA_BIN || "");
+  if (!bin) return { ok: false, error: "kannaka binary not configured (KANNAKA_BIN)", retryable: false };
   const importance = Math.max(0.1, Math.min(1, Number(config.importance ?? finding.confidence / 100)));
   const args = ["remember", findingAsText(finding), "--importance", importance.toFixed(2)];
   try {
@@ -201,8 +203,9 @@ const natsAdapter: Adapter = async (_channel, finding, envelope, config) => {
     const { connect, StringCodec } = await import("nats");
     const nc = await connect({
       servers: servers.split(",").map((s) => s.trim()),
-      user: config.user || process.env.NATS_USER,
-      pass: config.password || process.env.NATS_PASSWORD,
+      // Our own account goes to our own servers only, never to an address from a channel.
+      user: config.user || (config.servers ? undefined : process.env.NATS_USER),
+      pass: config.password || (config.servers ? undefined : process.env.NATS_PASSWORD),
       timeout: Number(config.timeoutMs ?? 5_000),
     });
     try {
@@ -354,6 +357,11 @@ export class DeliveryWorker {
       return loopStorage.updateDelivery(deliveryId, { status: "skipped", lastError: "finding or channel no longer exists" });
     }
     if (!channel.active) return loopStorage.updateDelivery(deliveryId, { status: "skipped", lastError: "channel inactive" });
+
+    if (ADMIN_CHANNEL_KINDS.includes(channel.kind)) {
+      const owner = channel.ownerId ? await storage.getUser(channel.ownerId) : undefined;
+      if (owner?.role !== "admin") return loopStorage.updateDelivery(deliveryId, { status: "failed", lastError: `${channel.kind} channels are for admins`, nextAttemptAt: null });
+    }
 
     const adapter = this.adapters[channel.kind];
     if (!adapter) return loopStorage.updateDelivery(deliveryId, { status: "failed", lastError: `no adapter for kind ${channel.kind}` });

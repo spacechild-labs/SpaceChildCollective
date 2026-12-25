@@ -27,6 +27,9 @@ const brandAssets = new BrandAssetsManager();
 const structuredData = new StructuredDataGenerator();
 const socialOptimizer = new SocialMediaOptimizer();
 
+/** These answers are tags to copy, not pages: nothing in them may run. */
+const TAGS_CSP = "default-src 'none'; sandbox";
+
 /**
  * GET /api/seo/meta/:platform
  * Get SEO metadata for a platform
@@ -94,7 +97,7 @@ router.get('/meta-tags/:platform', (req: Request, res: Response) => {
       return res.status(404).json({ error: 'Platform not found' });
     }
 
-    res.type('html').send(metaTags);
+    res.set('Content-Security-Policy', TAGS_CSP).type('html').send(metaTags);
   } catch (error) {
     console.error('Error rendering meta tags:', error);
     res.status(500).json({ error: 'Failed to render meta tags' });
@@ -380,7 +383,7 @@ router.get('/social-tags', (req: Request, res: Response) => {
       twitterCardType,
     });
 
-    res.type('html').send(socialTags);
+    res.set('Content-Security-Policy', TAGS_CSP).type('html').send(socialTags);
   } catch (error) {
     console.error('Error generating social tags:', error);
     res.status(500).json({ error: 'Failed to generate social tags' });

@@ -81,12 +81,13 @@ const PUBLIC_MUTATION_PATHS: RegExp[] = [
  * through; secret-bearing reads are locked individually with requireAuth.
  */
 export function guardMutations(req: Request, res: Response, next: NextFunction): void {
-  if (!req.path.startsWith("/api/")) return next();
+  // Routes may match whatever the case; the guard must not be stricter about it than they are.
+  if (!req.path.toLowerCase().startsWith("/api/")) return next();
   if (!MUTATING_METHODS.has(req.method)) return next();
   if (PUBLIC_MUTATION_PATHS.some((re) => re.test(req.path))) return next();
   if (!req.user) {
     // Ledger and admin-ledger paths speak the ledger reason-code contract; legacy paths keep their body.
-    if (/^\/api\/(ledger|admin)(\/|$)/.test(req.path)) {
+    if (/^\/api\/(ledger|admin)(\/|$)/i.test(req.path)) {
       res.status(401).json({ error: "forbidden", message: "Authentication required" });
       return;
     }

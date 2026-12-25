@@ -1,7 +1,7 @@
 import type { RequestHandler } from "express";
 
 /** The key-issue routes (per-user keys, and one-step add-agent): their responses are never logged, whatever their shape. */
-const KEY_ISSUE_ROUTE = /^\/api\/admin\/(?:users\/[^/]+\/keys|agents)\/?$/;
+const KEY_ISSUE_ROUTE = /^\/api\/admin\/(?:users\/[^/]+\/keys|agents)\/?$/i;
 
 /** Invite redemption returns a fresh key secret and invite minting returns the plaintext code: never log either. */
 // Looser than the exact PUBLIC_MUTATION_PATHS onboard entry in auth.ts on purpose: logging must fail closed.
@@ -36,7 +36,7 @@ export function apiLogger(write: (line: string) => void): RequestHandler {
     };
 
     res.on("finish", () => {
-      if (!path.startsWith("/api")) return;
+      if (!path.toLowerCase().startsWith("/api")) return;
       let line = `${req.method} ${path} ${res.statusCode} in ${Date.now() - start}ms`;
       if (captured && req.method === "GET" && LEDGER_PATH.test(path)) {
         line += " :: [body not logged: ledger read]";

@@ -12,11 +12,12 @@
 import { Router as ExpressRouter, type Request, type Response } from "express";
 import { z } from "zod";
 import { loopStorage } from "../loop-storage";
-import { requireAuth } from "../middleware/auth";
+import { requireAdmin, requireAuth } from "../middleware/auth";
+import { publicUrlProblem } from "../lib/public-fetch";
 import { discoveryLoop, studyGenerator, vettingPipeline, deliveryWorker, feedbackService } from "../services/loop";
 import { FEEDBACK_KINDS } from "../services/loop/feedback";
 import { router as findingRouter } from "../services/loop/router";
-import { SECRET_CONFIG_FIELDS, verifySignature } from "../services/loop/delivery";
+import { ADMIN_CHANNEL_KINDS, SECRET_CONFIG_FIELDS, verifySignature } from "../services/loop/delivery";
 import { openFields, redactFields, sealFields } from "../lib/secretbox";
 import type { ChannelKind, DistributionChannel, FeedbackKind, FindingStatus } from "@shared/schema";
 
@@ -30,6 +31,23 @@ function fail(res: Response, err: any, status = 500) {
 
 function publicChannel(c: DistributionChannel) {
   return { ...c, config: redactFields((c.config ?? {}) as Record<string, any>, SECRET_CONFIG_FIELDS) };
+}
+
+const isAdmin = (req: Request) => req.user!.role === "admin";
+
+/** A study is run, frozen or archived by the one who made it, or an admin. Answers the request and returns null otherwise. */
+async function ownedStudy(req: Request, res: Response) {
+  const study = await loopStorage.getStudyDesign(req.params.id);
+  if (!study) { res.status(404).json({ error: "Study design not found" }); return null; }
+  if (study.ownerId !== req.user!.id && !isAdmin(req)) { res.status(403).json({ error: "Not your study" }); return null; }
+  return study;
+}
+
+async function ownedFinding(req: Request, res: Response) {
+  const finding = await loopStorage.getFinding(req.params.id);
+  if (!finding) { res.status(404).json({ error: "Finding not found" }); return null; }
+  if (finding.createdBy !== req.user!.id && !isAdmin(req)) { res.status(403).json({ error: "Not your finding" }); return null; }
+  return finding;
 }
 
 // ---------------------------------------------------------------------------
@@ -112,6 +130,9 @@ loopRouter.get("/studies/:id", async (req, res) => {
 
 loopRouter.post("/studies/:id/preregister", requireAuth, async (req, res) => {
   try {
+    if (!(await ownedStudy(req, res))) return;
+    // Anchoring spends from the collective's own wallet.
+    if (req.body?.anchorChain !== undefined && !isAdmin(req)) return res.status(403).json({ error: "Only an admin can anchor a study on a chain" });
     const anchorChain = req.body?.anchorChain === "base" || req.body?.anchorChain === "neox" ? req.body.anchorChain : undefined;
     const record = await studyGenerator.preregister(req.params.id, { anchorChain });
     res.json(record);
@@ -130,6 +151,7 @@ loopRouter.get("/studies/:id/verify", async (req, res) => {
 
 loopRouter.post("/studies/:id/launch", requireAuth, async (req, res) => {
   try {
+    if (!(await ownedStudy(req, res))) return;
     const result = await studyGenerator.launch(req.params.id, { run: Boolean(req.body?.run), actorId: req.user!.id });
     res.json(result);
   } catch (err) {
@@ -139,6 +161,7 @@ loopRouter.post("/studies/:id/launch", requireAuth, async (req, res) => {
 
 loopRouter.post("/studies/:id/harvest", requireAuth, async (req, res) => {
   try {
+    if (!(await ownedStudy(req, res))) return;
     const created = await studyGenerator.harvest(req.params.id, req.user!.id);
     res.json({ created });
   } catch (err) {
@@ -148,6 +171,7 @@ loopRouter.post("/studies/:id/harvest", requireAuth, async (req, res) => {
 
 loopRouter.post("/studies/:id/archive", requireAuth, async (req, res) => {
   try {
+    if (!(await ownedStudy(req, res))) return;
     res.json(await loopStorage.updateStudyDesign(req.params.id, { status: "archived" }));
   } catch (err) {
     fail(res, err);
@@ -185,7 +209,8 @@ loopRouter.get("/findings/:id", async (req, res) => {
       loopStorage.listDeliveries({ findingId: finding.id }),
       loopStorage.listFeedbackEvents({ findingId: finding.id }),
     ]);
-    res.json({ ...finding, reviews, deliveries, feedback });
+    // What a receiver answered is for the channel's owner (GET /deliveries), not for every reader.
+    res.json({ ...finding, reviews, deliveries: req.user?.role === "admin" ? deliveries : deliveries.map((d) => ({ ...d, receipt: null, lastError: null })), feedback });
   } catch (err) {
     fail(res, err);
   }
@@ -243,6 +268,7 @@ loopRouter.post("/findings/from-paper/:paperId", requireAuth, async (req, res) =
 
 loopRouter.post("/findings/:id/vet", requireAuth, async (req, res) => {
   try {
+    if (!(await ownedFinding(req, res))) return;
     res.json(await vettingPipeline.vet(req.params.id));
   } catch (err) {
     fail(res, err);
@@ -252,6 +278,7 @@ loopRouter.post("/findings/:id/vet", requireAuth, async (req, res) => {
 /** Vet, and if it clears, route + deliver in one call. */
 loopRouter.post("/findings/:id/process", requireAuth, async (req, res) => {
   try {
+    if (!(await ownedFinding(req, res))) return;
     res.json(await discoveryLoop.processFinding(req.params.id));
   } catch (err) {
     fail(res, err);
@@ -270,6 +297,8 @@ loopRouter.post("/findings/:id/reviews", requireAuth, async (req, res) => {
   try {
     const body = reviewSchema.parse(req.body);
     const reviewerType = req.user!.userType === "agent" ? "agent" : "human";
+    // A person's verdict is the approval that sends a finding out, to every channel: an admin gives it.
+    if (reviewerType === "human" && !isAdmin(req)) return res.status(403).json({ error: "Only an admin can approve or reject a finding" });
     const result = await vettingPipeline.review(req.params.id, {
       reviewerType,
       reviewerId: req.user!.id,
@@ -300,6 +329,7 @@ loopRouter.get("/findings/:id/plan", async (req, res) => {
 
 loopRouter.post("/findings/:id/route", requireAuth, async (req, res) => {
   try {
+    if (!(await ownedFinding(req, res))) return;
     res.json(await discoveryLoop.dispatch(req.params.id));
   } catch (err) {
     fail(res, err);
@@ -308,6 +338,7 @@ loopRouter.post("/findings/:id/route", requireAuth, async (req, res) => {
 
 loopRouter.post("/findings/:id/archive", requireAuth, async (req, res) => {
   try {
+    if (!(await ownedFinding(req, res))) return;
     res.json(await loopStorage.updateFinding(req.params.id, { status: "archived" }));
   } catch (err) {
     fail(res, err);
@@ -340,7 +371,7 @@ const channelSchema = z.object({
 function validateChannelConfig(kind: ChannelKind, config: Record<string, any>): string | null {
   switch (kind) {
     case "webhook":
-      return /^https?:\/\//.test(String(config.url ?? "")) ? null : "webhook channels need config.url (http/https)";
+      return publicUrlProblem(config.url);
     case "mcp_subscriber":
       return config.agentId ? null : "mcp_subscriber channels need config.agentId";
     case "blockchain":
@@ -367,6 +398,7 @@ loopRouter.get("/channels", requireAuth, async (req, res) => {
 loopRouter.post("/channels", requireAuth, async (req, res) => {
   try {
     const body = channelSchema.parse(req.body);
+    if (ADMIN_CHANNEL_KINDS.includes(body.kind) && !isAdmin(req)) return res.status(403).json({ error: `Only an admin can set up a ${body.kind} channel` });
     const problem = validateChannelConfig(body.kind, body.config as Record<string, any>);
     if (problem) return res.status(400).json({ error: problem });
     const channel = await loopStorage.createChannel({
@@ -396,12 +428,14 @@ loopRouter.patch("/channels/:id", requireAuth, async (req, res) => {
     const channel = await ownedChannel(req, res);
     if (!channel) return;
     const body = channelSchema.partial().parse(req.body);
+    const kind = body.kind ?? channel.kind;
+    if (ADMIN_CHANNEL_KINDS.includes(kind) && !isAdmin(req)) return res.status(403).json({ error: `Only an admin can set up a ${kind} channel` });
     const updates: Record<string, unknown> = { ...body };
-    if (body.config) {
+    if (body.config || body.kind) {
       // Keep existing secrets when the client sends the redaction marker back.
-      const merged: Record<string, any> = { ...(channel.config as Record<string, any>), ...(body.config as Record<string, any>) };
+      const merged: Record<string, any> = { ...(channel.config as Record<string, any>), ...((body.config ?? {}) as Record<string, any>) };
       for (const f of SECRET_CONFIG_FIELDS) if (merged[f] === "••••••") merged[f] = (channel.config as Record<string, any>)[f];
-      const problem = validateChannelConfig(body.kind ?? channel.kind, openFields(merged, SECRET_CONFIG_FIELDS));
+      const problem = validateChannelConfig(kind, openFields(merged, SECRET_CONFIG_FIELDS));
       if (problem) return res.status(400).json({ error: problem });
       updates.config = sealFields(merged, SECRET_CONFIG_FIELDS);
     }
@@ -428,13 +462,14 @@ loopRouter.delete("/channels/:id", requireAuth, async (req, res) => {
 
 loopRouter.get("/deliveries", requireAuth, async (req, res) => {
   try {
+    const own = isAdmin(req) ? null : new Set((await loopStorage.listChannels({ ownerId: req.user!.id })).map((c) => c.id));
     const rows = await loopStorage.listDeliveries({
       findingId: typeof req.query.findingId === "string" ? req.query.findingId : undefined,
       channelId: typeof req.query.channelId === "string" ? req.query.channelId : undefined,
       status: typeof req.query.status === "string" ? (req.query.status as any) : undefined,
       limit: Math.min(500, Number(req.query.limit ?? 200)),
     });
-    res.json(rows);
+    res.json(own ? rows.filter((d) => own.has(d.channelId)) : rows);
   } catch (err) {
     fail(res, err);
   }
@@ -444,6 +479,8 @@ loopRouter.post("/deliveries/:id/retry", requireAuth, async (req, res) => {
   try {
     const delivery = await loopStorage.getDelivery(req.params.id);
     if (!delivery) return res.status(404).json({ error: "Delivery not found" });
+    const channel = await loopStorage.getChannel(delivery.channelId);
+    if (!isAdmin(req) && channel?.ownerId !== req.user!.id) return res.status(403).json({ error: "Not your delivery" });
     if (delivery.status === "failed" || delivery.status === "skipped") {
       await loopStorage.updateDelivery(delivery.id, { status: "queued", nextAttemptAt: null });
     }
@@ -453,7 +490,7 @@ loopRouter.post("/deliveries/:id/retry", requireAuth, async (req, res) => {
   }
 });
 
-loopRouter.post("/deliveries/tick", requireAuth, async (_req, res) => {
+loopRouter.post("/deliveries/tick", requireAdmin, async (_req, res) => {
   try {
     res.json(await deliveryWorker.tick());
   } catch (err) {
