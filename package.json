@@ -54,7 +54,7 @@
     "connect-pg-simple": "^10.0.0",
     "cross-env": "^10.1.0",
     "date-fns": "^3.6.0",
-    "drizzle-orm": "^0.39.3",
+    "drizzle-orm": "^0.45.4",
     "drizzle-zod": "^0.7.0",
     "embla-carousel-react": "^8.6.0",
     "ethers": "^6.15.0",
@@ -88,9 +88,8 @@
     "viem": "^2.38.4",
     "wagmi": "^2.19.0",
     "wouter": "^3.3.5",
-    "ws": "^8.18.0",
-    "zod": "^3.24.2",
-    "zod-validation-error": "^3.4.0"
+    "ws": "^8.23.0",
+    "zod": "^3.24.2"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.5.8",
@@ -117,10 +116,20 @@
     "tailwindcss": "^3.4.17",
     "tsx": "^4.20.5",
     "typescript": "5.6.3",
-    "vite": "^5.4.20",
+    "vite": "^6.4.6",
     "vitest": "^4.1.9"
   },
   "optionalDependencies": {
     "bufferutil": "^4.0.8"
+  },
+  "overrides": {
+    "es-toolkit": "^1.53.1",
+    "decode-uri-component": "^0.5.1",
+    "ws@8": "^8.23.0",
+    "uuid@<11.1.1": "^11.1.1",
+    "postcss-selector-parser@6": "^6.1.6",
+    "@esbuild-kit/core-utils": {
+      "esbuild": "^0.25.0"
+    }
   }
 }
