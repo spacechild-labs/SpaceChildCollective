@@ -40,26 +40,26 @@ export class SocialMediaOptimizer {
    */
   generateOpenGraphTags(config: SocialCardConfig): string {
     const tags = [
-      `<meta property="og:type" content="${config.type}" />`,
+      `<meta property="og:type" content="${this.escapeHtml(String(config.type))}" />`,
       `<meta property="og:title" content="${this.escapeHtml(config.title)}" />`,
       `<meta property="og:description" content="${this.escapeHtml(config.description)}" />`,
-      `<meta property="og:url" content="${config.url}" />`,
-      `<meta property="og:site_name" content="${config.siteName}" />`,
-      `<meta property="og:locale" content="${config.locale}" />`,
-      `<meta property="og:image" content="${config.imageUrl}" />`,
-      `<meta property="og:image:secure_url" content="${config.imageUrl}" />`,
+      `<meta property="og:url" content="${this.escapeHtml(String(config.url))}" />`,
+      `<meta property="og:site_name" content="${this.escapeHtml(String(config.siteName))}" />`,
+      `<meta property="og:locale" content="${this.escapeHtml(String(config.locale))}" />`,
+      `<meta property="og:image" content="${this.escapeHtml(String(config.imageUrl))}" />`,
+      `<meta property="og:image:secure_url" content="${this.escapeHtml(String(config.imageUrl))}" />`,
       `<meta property="og:image:width" content="1200" />`,
       `<meta property="og:image:height" content="630" />`,
-      `<meta property="og:image:alt" content="${this.escapeHtml(config.title)} - ${config.siteName}" />`,
+      `<meta property="og:image:alt" content="${this.escapeHtml(config.title)} - ${this.escapeHtml(String(config.siteName))}" />`,
       `<meta property="og:image:type" content="image/png" />`,
     ];
 
     if (config.author) {
-      tags.push(`<meta property="article:author" content="${config.author}" />`);
+      tags.push(`<meta property="article:author" content="${this.escapeHtml(String(config.author))}" />`);
     }
 
     if (config.publisher) {
-      tags.push(`<meta property="article:publisher" content="${config.publisher}" />`);
+      tags.push(`<meta property="article:publisher" content="${this.escapeHtml(String(config.publisher))}" />`);
     }
 
     if (config.type === 'article') {
@@ -79,23 +79,23 @@ export class SocialMediaOptimizer {
    */
   generateTwitterCardTags(config: TwitterCardConfig): string {
     const tags = [
-      `<meta name="twitter:card" content="${config.cardType}" />`,
+      `<meta name="twitter:card" content="${this.escapeHtml(String(config.cardType))}" />`,
       `<meta name="twitter:title" content="${this.escapeHtml(config.title)}" />`,
       `<meta name="twitter:description" content="${this.escapeHtml(config.description)}" />`,
-      `<meta name="twitter:image" content="${config.imageUrl}" />`,
-      `<meta name="twitter:image:alt" content="${this.escapeHtml(config.title)} - ${config.siteName}" />`,
+      `<meta name="twitter:image" content="${this.escapeHtml(String(config.imageUrl))}" />`,
+      `<meta name="twitter:image:alt" content="${this.escapeHtml(config.title)} - ${this.escapeHtml(String(config.siteName))}" />`,
     ];
 
     if (config.site) {
-      tags.push(`<meta name="twitter:site" content="${config.site}" />`);
+      tags.push(`<meta name="twitter:site" content="${this.escapeHtml(String(config.site))}" />`);
     }
 
     if (config.creator) {
-      tags.push(`<meta name="twitter:creator" content="${config.creator}" />`);
+      tags.push(`<meta name="twitter:creator" content="${this.escapeHtml(String(config.creator))}" />`);
     }
 
     if (config.domain) {
-      tags.push(`<meta name="twitter:domain" content="${config.domain}" />`);
+      tags.push(`<meta name="twitter:domain" content="${this.escapeHtml(String(config.domain))}" />`);
     }
 
     return tags.join('\n    ');
@@ -106,13 +106,13 @@ export class SocialMediaOptimizer {
    */
   generateLinkedInTags(config: LinkedInCardConfig): string {
     const tags = [
-      `<meta property="linkedin:owner" content="${config.company || 'spacechild-research-collective'}" />`,
-      `<meta property="linkedin:company" content="${config.company || 'SpaceChild Research Collective'}" />`,
-      `<meta property="linkedin:industry" content="${config.industry}" />`,
+      `<meta property="linkedin:owner" content="${this.escapeHtml(String(config.company || 'spacechild-research-collective'))}" />`,
+      `<meta property="linkedin:company" content="${this.escapeHtml(String(config.company || 'SpaceChild Research Collective'))}" />`,
+      `<meta property="linkedin:industry" content="${this.escapeHtml(String(config.industry))}" />`,
     ];
 
     if (config.employeeCount) {
-      tags.push(`<meta property="linkedin:employeeCount" content="${config.employeeCount}" />`);
+      tags.push(`<meta property="linkedin:employeeCount" content="${this.escapeHtml(String(config.employeeCount))}" />`);
     }
 
     return tags.join('\n    ');
@@ -134,7 +134,7 @@ export class SocialMediaOptimizer {
   generatePinterestTags(config: SocialCardConfig): string {
     return [
       `<meta name="pinterest-rich-pin" content="true" />`,
-      `<meta property="pin:media" content="${config.imageUrl}" />`,
+      `<meta property="pin:media" content="${this.escapeHtml(String(config.imageUrl))}" />`,
       `<meta property="pin:description" content="${this.escapeHtml(config.description)}" />`,
     ].join('\n    ');
   }

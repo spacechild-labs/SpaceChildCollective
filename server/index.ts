@@ -30,6 +30,8 @@ import { parallelResearchService } from "./services/parallel-research-service";
 validateEnv();
 
 const app = express();
+// Checks below compare paths as they are written: /API/papers must not reach the route of /api/papers.
+app.set("case sensitive routing", true);
 const isProd = process.env.NODE_ENV === "production";
 
 // Behind a reverse proxy (Replit/hosting): needed for secure cookies and for

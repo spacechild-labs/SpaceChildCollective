@@ -258,11 +258,11 @@ export class MetaGenerator {
     tags.push(`<meta name="keywords" content="${this.escapeHtml(metadata.keywords)}">`);
     
     if (metadata.canonical) {
-      tags.push(`<link rel="canonical" href="${metadata.canonical}">`);
+      tags.push(`<link rel="canonical" href="${this.escapeHtml(String(metadata.canonical))}">`);
     }
     
     if (metadata.robots) {
-      tags.push(`<meta name="robots" content="${metadata.robots}">`);
+      tags.push(`<meta name="robots" content="${this.escapeHtml(String(metadata.robots))}">`);
     }
     
     if (metadata.author) {
@@ -270,44 +270,44 @@ export class MetaGenerator {
     }
 
     // Open Graph tags
-    tags.push(`<meta property="og:type" content="${metadata.openGraph.type}">`);
+    tags.push(`<meta property="og:type" content="${this.escapeHtml(String(metadata.openGraph.type))}">`);
     tags.push(`<meta property="og:title" content="${this.escapeHtml(metadata.openGraph.title)}">`);
     tags.push(`<meta property="og:description" content="${this.escapeHtml(metadata.openGraph.description)}">`);
-    tags.push(`<meta property="og:url" content="${metadata.openGraph.url}">`);
-    tags.push(`<meta property="og:image" content="${metadata.openGraph.image}">`);
+    tags.push(`<meta property="og:url" content="${this.escapeHtml(String(metadata.openGraph.url))}">`);
+    tags.push(`<meta property="og:image" content="${this.escapeHtml(String(metadata.openGraph.image))}">`);
     tags.push(`<meta property="og:image:alt" content="${this.escapeHtml(metadata.openGraph.imageAlt)}">`);
-    tags.push(`<meta property="og:site_name" content="${metadata.openGraph.siteName}">`);
+    tags.push(`<meta property="og:site_name" content="${this.escapeHtml(String(metadata.openGraph.siteName))}">`);
     
     if (metadata.openGraph.locale) {
-      tags.push(`<meta property="og:locale" content="${metadata.openGraph.locale}">`);
+      tags.push(`<meta property="og:locale" content="${this.escapeHtml(String(metadata.openGraph.locale))}">`);
     }
 
     // Twitter Card tags
-    tags.push(`<meta name="twitter:card" content="${metadata.twitter.card}">`);
+    tags.push(`<meta name="twitter:card" content="${this.escapeHtml(String(metadata.twitter.card))}">`);
     
     if (metadata.twitter.site) {
-      tags.push(`<meta name="twitter:site" content="${metadata.twitter.site}">`);
+      tags.push(`<meta name="twitter:site" content="${this.escapeHtml(String(metadata.twitter.site))}">`);
     }
     
     if (metadata.twitter.creator) {
-      tags.push(`<meta name="twitter:creator" content="${metadata.twitter.creator}">`);
+      tags.push(`<meta name="twitter:creator" content="${this.escapeHtml(String(metadata.twitter.creator))}">`);
     }
     
     tags.push(`<meta name="twitter:title" content="${this.escapeHtml(metadata.twitter.title)}">`);
     tags.push(`<meta name="twitter:description" content="${this.escapeHtml(metadata.twitter.description)}">`);
-    tags.push(`<meta name="twitter:image" content="${metadata.twitter.image}">`);
+    tags.push(`<meta name="twitter:image" content="${this.escapeHtml(String(metadata.twitter.image))}">`);
     tags.push(`<meta name="twitter:image:alt" content="${this.escapeHtml(metadata.twitter.imageAlt)}">`);
 
     // Consciousness Verification meta (custom)
     if (metadata.consciousnessVerification) {
-      tags.push(`<meta name="consciousness:verified" content="${metadata.consciousnessVerification.verified}">`);
-      tags.push(`<meta name="consciousness:phi-value" content="${metadata.consciousnessVerification.phiValue}">`);
-      tags.push(`<meta name="consciousness:hash" content="${metadata.consciousnessVerification.verificationHash}">`);
-      tags.push(`<meta name="consciousness:timestamp" content="${metadata.consciousnessVerification.timestamp}">`);
+      tags.push(`<meta name="consciousness:verified" content="${this.escapeHtml(String(metadata.consciousnessVerification.verified))}">`);
+      tags.push(`<meta name="consciousness:phi-value" content="${this.escapeHtml(String(metadata.consciousnessVerification.phiValue))}">`);
+      tags.push(`<meta name="consciousness:hash" content="${this.escapeHtml(String(metadata.consciousnessVerification.verificationHash))}">`);
+      tags.push(`<meta name="consciousness:timestamp" content="${this.escapeHtml(String(metadata.consciousnessVerification.timestamp))}">`);
     }
 
     // JSON-LD structured data
-    tags.push(`<script type="application/ld+json">${JSON.stringify(metadata.jsonLd)}</script>`);
+    tags.push(`<script type="application/ld+json">${JSON.stringify(metadata.jsonLd).replace(/</g, '\\u003c')}</script>`);
 
     return tags.join('\n    ');
   }
