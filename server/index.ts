@@ -3,6 +3,7 @@ import session from "express-session";
 import helmet from "helmet";
 import connectPgSimple from "connect-pg-simple";
 import { registerRoutes } from "./routes";
+import { apiNotFound } from "./api-not-found";
 import { setupVite, serveStatic, log } from "./vite";
 import { setupMcpWebSocketServer } from "./websocket";
 import { registerMcpHttpRoutes } from "./mcp-http";
@@ -105,6 +106,9 @@ let ledgerOutbox: OutboxPublisher | null = null;
   setupMcpWebSocketServer(server);
   registerMcpHttpRoutes(app);
   log("MCP WebSocket server initialized on /mcp endpoint");
+
+  // After every route: an unknown /api address is a 404, not the site's page.
+  app.use(apiNotFound);
 
   // API error handler (after all API/MCP routes, before the SPA catch-all).
   app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
