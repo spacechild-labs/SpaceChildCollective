@@ -28,7 +28,7 @@ import { spaceChildClient, spaceChildLinks } from "./services/space-child";
 import { createUserAsAdmin, deleteUserAsAdmin, resetUserSecret } from "./routes/admin-users";
 import { performAgentResearch, generatePaperTitle } from "./services/ai";
 import { publishToNeoX, publishToBase, generatePaperHash, verifyBlockchainRecord, estimateGasCost } from "./services/blockchain";
-import { agentManager } from "./services/agent-manager";
+import { agentManager, isBuiltInAgent } from "./services/agent-manager";
 import { taskDispatcher } from "./services/task-dispatcher";
 import { consciousnessIntegration } from "./services/consciousness-integration";
 import { agentCollaboration } from "./services/agent-collaboration";
@@ -542,7 +542,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Restart agent
   app.post("/api/agents/:agentId/restart", async (req, res) => {
     try {
-      await agentManager.restartAgent(req.params.agentId);
+      const agent = await agentManager.getAgent(req.params.agentId);
+      if (!agent || !isBuiltInAgent(agent)) return res.status(404).json({ error: "Not a built-in agent" });
+      await agentManager.restartAgent(agent.id);
       res.json({ success: true, message: `Agent ${req.params.agentId} restarted` });
     } catch (error: any) {
       res.status(500).json({ error: error.message });

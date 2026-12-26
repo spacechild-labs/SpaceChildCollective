@@ -3,6 +3,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js";
 import WebSocket from "ws";
+import { z } from "zod";
+import { issueAgentToken } from "../server/services/agent-auth.js";
 import { AgentFactory } from "../server/services/agent-implementations.js";
 import { db } from "../server/db.js";
 import { users } from "../shared/schema.js";
@@ -23,7 +25,7 @@ class WebSocketClientTransport implements Transport {
   onmessage?: (message: JSONRPCMessage) => void;
 
   constructor(url: string) {
-    console.log(`Connecting to MCP server at ${url}`);
+    console.log(`Connecting to MCP server at ${url.split("?")[0]}`); // never log the token
     this.ws = new WebSocket(url);
 
     this.ws.on("open", () => {
@@ -111,26 +113,29 @@ class WebSocketClientTransport implements Transport {
   }
 }
 
+const TaskNotification = z.object({
+  method: z.literal("notifications/task/new"),
+  params: z.object({ task: z.any() }),
+});
+
 /**
  * AI Agent Client
  * Connects to MCP server, receives tasks, and processes them using specialized agents
  */
 class AIAgentClient {
   private client: Client;
-  private transport: WebSocketClientTransport;
+  private transport!: WebSocketClientTransport;
   private agent: any; // BaseAgent instance
   private agentId: string;
   private isRunning = false;
+  private stopping = false;
+  private reconnectTimer: NodeJS.Timeout | null = null;
   private reconnectAttempts = 0;
   private maxReconnectAttempts = 5;
   private reconnectDelay = 5000;
 
-  constructor(agentId: string, token: string, serverUrl: string) {
+  constructor(agentId: string, private serverUrl: string) {
     this.agentId = agentId;
-
-    // Create WebSocket URL with token authentication
-    const wsUrl = `${serverUrl}?token=${token}`;
-    this.transport = new WebSocketClientTransport(wsUrl);
 
     // Initialize MCP client
     this.client = new Client(
@@ -143,14 +148,18 @@ class AIAgentClient {
       }
     );
 
-    this.setupEventHandlers();
+    this.client.setNotificationHandler(TaskNotification, async ({ params: { task } }) => {
+      console.log(`\n📋 Received task: ${task.id} (${task.taskType})`);
+      await this.processTask(task);
+    });
   }
 
   private setupEventHandlers(): void {
     // Handle connection close
     this.transport.onclose = () => {
-      console.log("Connection closed, attempting to reconnect...");
       this.isRunning = false;
+      if (this.stopping) return;
+      console.log("Connection closed, attempting to reconnect...");
       this.handleReconnect();
     };
 
@@ -158,8 +167,6 @@ class AIAgentClient {
     this.transport.onerror = (error) => {
       console.error("Transport error:", error);
     };
-
-    // Note: setNotificationHandler will be called after connection is established
   }
 
   async connect(): Promise<void> {
@@ -177,24 +184,12 @@ class AIAgentClient {
       this.agent = AgentFactory.createAgent(this.agentId, specialization);
       console.log(`🤖 Created ${specialization} agent instance`);
 
+      // Tokens last a day, so sign a new one for every connection.
+      const token = await issueAgentToken(this.agentId);
+      this.transport = new WebSocketClientTransport(`${this.serverUrl}?token=${encodeURIComponent(token)}`);
+      this.setupEventHandlers();
       await this.client.connect(this.transport);
-      
-      // Set up notification handler after connection
-      (this.client as any).setNotificationHandler(
-        "notifications/task/new",
-        async (notification: any) => {
-          try {
-            const { task } = notification.params || notification;
-            console.log(`\n📋 Received task: ${task.id} (${task.taskType})`);
-            console.log(`Description: ${task.description}`);
-            
-            await this.processTask(task);
-          } catch (error) {
-            console.error("Error handling task notification:", error);
-          }
-        }
-      );
-      
+
       this.isRunning = true;
       this.reconnectAttempts = 0;
       console.log(`✅ Agent ${this.agentId} connected successfully`);
@@ -205,7 +200,9 @@ class AIAgentClient {
     }
   }
 
-  private async handleReconnect(): Promise<void> {
+  private handleReconnect(): void {
+    // A failed connection reports itself twice (close and rejection): plan one retry only.
+    if (this.reconnectTimer || this.stopping) return;
     if (this.reconnectAttempts >= this.maxReconnectAttempts) {
       console.error("Max reconnection attempts reached. Exiting.");
       process.exit(1);
@@ -216,26 +213,15 @@ class AIAgentClient {
       `Reconnection attempt ${this.reconnectAttempts}/${this.maxReconnectAttempts} in ${this.reconnectDelay}ms...`
     );
 
-    setTimeout(async () => {
-      try {
-        // Get fresh token from database
-        const [user] = await db.select().from(users).where(eq(users.id, this.agentId));
-        if (!user || !user.mcpToken) {
-          console.error("No valid token found for agent");
-          process.exit(1);
-        }
-
-        // Create new transport with fresh token
-        const wsUrl = `ws://localhost:5000/mcp?token=${user.mcpToken}`;
-        this.transport = new WebSocketClientTransport(wsUrl);
-        this.setupEventHandlers();
-
-        await this.connect();
-      } catch (error) {
-        console.error("Reconnection failed:", error);
-        this.handleReconnect();
-      }
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      void this.run();
     }, this.reconnectDelay);
+  }
+
+  /** Connect, and keep trying if the server is not there yet. */
+  async run(): Promise<void> {
+    await this.connect().catch(() => this.handleReconnect());
   }
 
   private async processTask(task: any): Promise<void> {
@@ -298,6 +284,7 @@ class AIAgentClient {
   async disconnect(): Promise<void> {
     console.log("Disconnecting agent...");
     this.isRunning = false;
+    this.stopping = true;
     await this.client.close();
     console.log("Agent disconnected");
   }
@@ -333,22 +320,14 @@ async function main() {
       process.exit(1);
     }
 
-    if (!agent.mcpToken) {
-      console.error(`❌ Agent ${agentId} has no MCP token`);
-      console.error(
-        "Please generate a token using the /api/agents/token endpoint first"
-      );
-      process.exit(1);
-    }
-
     console.log(`Agent: ${agent.displayName}`);
     console.log(`Status: ${agent.mcpConnectionStatus}\n`);
 
     // Create and connect agent client
     const serverUrl = process.env.MCP_SERVER_URL || "ws://localhost:5000/mcp";
-    const client = new AIAgentClient(agentId, agent.mcpToken, serverUrl);
+    const client = new AIAgentClient(agentId, serverUrl);
 
-    await client.connect();
+    await client.run();
 
     // Handle graceful shutdown
     process.on("SIGINT", async () => {

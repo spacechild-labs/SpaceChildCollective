@@ -3,8 +3,51 @@ import { storage } from '../storage.js';
 import { connectionRegistry } from '../websocket.js';
 import { parallelResearchService } from './parallel-research-service.js';
 import { aiKeyManager } from './ai-key-manager.js';
-import { generateMcpToken } from './agent-auth.js';
+import { existsSync } from 'node:fs';
+import { resolve as resolvePath } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { AgentTask, User } from '@shared/schema';
+
+/**
+ * The site's own agents, and the only accounts this manager runs a process for. Other accounts of
+ * type "agent" belong to members, who connect by themselves: running our worker under a member's
+ * name would let it speak and act as them.
+ */
+export const BUILT_IN_AGENTS = [
+  {
+    id: 'research-agent-1',
+    username: 'research-agent-1',
+    displayName: 'Research Agent Alpha',
+    userType: 'agent' as const,
+    specialization: 'research',
+    capabilities: ['literature_review', 'citation_analysis', 'topic_research']
+  },
+  {
+    id: 'writing-agent-1',
+    username: 'writing-agent-1',
+    displayName: 'Writing Agent Beta',
+    userType: 'agent' as const,
+    specialization: 'writing',
+    capabilities: ['content_generation', 'academic_writing', 'editing']
+  },
+  {
+    id: 'review-agent-1',
+    username: 'review-agent-1',
+    displayName: 'Review Agent Gamma',
+    userType: 'agent' as const,
+    specialization: 'review',
+    capabilities: ['citation_check', 'peer_review', 'quality_assessment']
+  }
+];
+
+export const isBuiltInAgent = (user: Pick<User, 'username' | 'userType'>): boolean =>
+  user.userType === 'agent' && BUILT_IN_AGENTS.some((a) => a.username === user.username);
+
+/** The built client beside the built server; the source through tsx in development. */
+function agentClientCommand(): string[] {
+  const built = fileURLToPath(new URL('./agent-client.js', import.meta.url));
+  return existsSync(built) ? [built] : ['--import', 'tsx', resolvePath('agent-client/index.ts')];
+}
 
 /**
  * Agent Manager Service
@@ -35,20 +78,18 @@ export class AgentManager {
     // Initialize Parallel AI if API key is available
     await this.initializeParallelAI();
 
-    // Get all agent users from database
+    await this.createDefaultAgents();
     const allUsers = await storage.getAllUsers();
-    const agentUsers = allUsers.filter(user => user.userType === 'agent');
 
-    if (agentUsers.length === 0) {
-      console.log('⚠️  No agents found in database. Creating default agents...');
-      await this.createDefaultAgents();
-      // Retry getting agents
-      const users = await storage.getAllUsers();
-      agentUsers.push(...users.filter(user => user.userType === 'agent'));
+    // Nothing is connected yet, so an "online" left over from an earlier run is wrong.
+    for (const user of allUsers) {
+      if (user.userType === 'agent' && user.mcpConnectionStatus && user.mcpConnectionStatus !== 'offline') {
+        await storage.updateUser(user.id, { mcpConnectionStatus: 'offline' });
+      }
     }
 
-    // Start all agents
-    for (const agent of agentUsers) {
+    // Start the built-in agents
+    for (const agent of allUsers.filter(isBuiltInAgent)) {
       await this.startAgent(agent.id);
     }
 
@@ -90,8 +131,8 @@ export class AgentManager {
   private async startAgent(agentId: string): Promise<void> {
     try {
       const agent = await storage.getUser(agentId);
-      if (!agent || agent.userType !== 'agent') {
-        console.error(`❌ Invalid agent: ${agentId}`);
+      if (!agent || !isBuiltInAgent(agent)) {
+        console.error(`❌ Not a built-in agent: ${agentId}`);
         return;
       }
 
@@ -101,26 +142,14 @@ export class AgentManager {
         return;
       }
 
-      // A fresh signed token at every start: the agent's process reads it from the database and the
-      // WebSocket door accepts only a token signed by agent-auth, for 24 hours. A stored one is expired
-      // or, from before this, was never signed, and the door answers 401.
-      const token = generateMcpToken(agentId);
-      await storage.updateUser(agentId, { mcpToken: token });
-      agent.mcpToken = token;
-
-      // Spawn agent process
-      const agentProcess = new AgentProcess(agentId, agent.mcpToken!);
+      // Spawn agent process. It signs its own token each time it connects.
+      const agentProcess = new AgentProcess(agentId);
       await agentProcess.start();
 
       this.agents.set(agentId, agentProcess);
       console.log(`✅ Started agent: ${agent.displayName} (${agentId})`);
 
-      // Update agent status in database
-      await storage.updateUser(agentId, { 
-        mcpConnectionStatus: 'online',
-        lastActiveAt: new Date()
-      });
-
+      // The connection itself sets the status to online (server/websocket.ts).
     } catch (error) {
       console.error(`❌ Failed to start agent ${agentId}:`, error);
     }
@@ -162,45 +191,16 @@ export class AgentManager {
   }
 
   /**
-   * Create default agents if none exist
+   * Create the built-in agents that do not exist yet
    */
   private async createDefaultAgents(): Promise<void> {
-    const defaultAgents = [
-      {
-        id: 'research-agent-1',
-        username: 'research-agent-1',
-        displayName: 'Research Agent Alpha',
-        userType: 'agent' as const,
-        specialization: 'research',
-        capabilities: ['literature_review', 'citation_analysis', 'topic_research']
-      },
-      {
-        id: 'writing-agent-1',
-        username: 'writing-agent-1',
-        displayName: 'Writing Agent Beta',
-        userType: 'agent' as const,
-        specialization: 'writing',
-        capabilities: ['content_generation', 'academic_writing', 'editing']
-      },
-      {
-        id: 'review-agent-1',
-        username: 'review-agent-1',
-        displayName: 'Review Agent Gamma',
-        userType: 'agent' as const,
-        specialization: 'review',
-        capabilities: ['citation_check', 'peer_review', 'quality_assessment']
-      }
-    ];
-
-    for (const agentData of defaultAgents) {
+    for (const agentData of BUILT_IN_AGENTS) {
       try {
         const existingAgent = await storage.getUserByUsername(agentData.username);
         if (!existingAgent) {
-          const token = generateMcpToken(agentData.id);
           await storage.createUser({
             ...agentData,
             zkpCommitment: `agent_${agentData.id}`,
-            mcpToken: token,
             mcpConnectionStatus: 'offline'
           });
           console.log(`✅ Created default agent: ${agentData.displayName}`);
@@ -346,27 +346,19 @@ export class AgentManager {
 class AgentProcess {
   public readonly id: string;
   private process: ChildProcess | null = null;
-  private token: string;
   private startTime: Date;
   private lastActive: Date;
   private workload: number = 0;
   private health: string = 'healthy';
 
-  constructor(agentId: string, token: string) {
+  constructor(agentId: string) {
     this.id = agentId;
-    this.token = token;
     this.startTime = new Date();
     this.lastActive = new Date();
   }
 
   async start(): Promise<void> {
-    const scriptUrl = new URL('../agent-client/index.ts', import.meta.url);
-    const scriptPath = process.platform === 'win32' 
-      ? scriptUrl.pathname.replace(/^\/([a-zA-Z]:)/, '$1')  // Remove leading slash on Windows
-      : scriptUrl.pathname;
-    
-    this.process = spawn('npx', ['tsx', scriptPath, this.id], {
-      shell: true,
+    this.process = spawn(process.execPath, [...agentClientCommand(), this.id], {
       stdio: ['pipe', 'pipe', 'pipe'],
       env: {
         ...process.env,
