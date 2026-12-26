@@ -10,6 +10,8 @@ const papers = vi.hoisted(() => [
   { id: "draft-1", title: "Draft", abstract: "secret", status: "draft", contributors: [{ userId: "legacy-author" }] },
 ]);
 
+const db = vi.hoisted(() => ({ delayMs: 0 }));
+
 vi.mock("./storage.js", () => ({
   storage: {
     getAllPapers: async () => papers,
@@ -25,7 +27,7 @@ vi.mock("./services/agent-auth.js", () => ({
     t === "legacy-ok" ? { agentId: "legacy-agent", paperId: "pub-1" }
       : t === "legacy-author" ? { agentId: "legacy-author", paperId: "draft-1" }
         : null,
-  updateAgentStatus: async () => {},
+  updateAgentStatus: () => new Promise<void>((r) => setTimeout(r, db.delayMs)),
 }));
 vi.mock("./services/ledger/index.js", async () => {
   const { MemoryAgentKeyStore, MemoryInviteStore, MemoryLedgerStore } = await import("./services/ledger/memory-store");
@@ -234,6 +236,16 @@ describe("MCP over WebSocket", () => {
       ws.on("error", () => {});
     });
   }
+
+  it("answers a client that speaks at once, even while the database is slow", async () => {
+    db.delayMs = 150;
+    try {
+      const c = await connect((await newAgent()).secret);
+      expect((await c.send("tools/list", {})).result.tools.length).toBeGreaterThan(0);
+    } finally {
+      db.delayMs = 0;
+    }
+  }, 3000);
 
   it("rejects missing, unknown, revoked and admin-owned scl_ keys with reason codes", async () => {
     expect((await rejected("")).status).toBe(401);
