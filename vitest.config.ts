@@ -3,7 +3,7 @@ import path from "path";
 
 export default defineConfig({
   // tsconfig keeps jsx "preserve" for Vite's React plugin; tests that render components need it compiled.
-  oxc: { jsx: { runtime: "automatic" } },
+  esbuild: { jsx: "automatic" },
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "client", "src"),
