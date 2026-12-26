@@ -234,9 +234,8 @@ export function setupMcpWebSocketServer(
       wss.handleUpgrade(request, socket, head, async (ws) => {
 
         try {
-          // Update agent status to connecting
-          await updateAgentStatus(agentId, "connecting");
-
+          // Listen before anything slow: a client may speak the moment the socket opens, and a
+          // message that arrives before the transport is connected is lost.
           // Create transport and a per-connection MCP server bound to the
           // authenticated agent identity, so tool access control can't be
           // spoofed via a client-supplied agentId argument.
