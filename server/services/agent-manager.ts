@@ -3,6 +3,7 @@ import { storage } from '../storage.js';
 import { connectionRegistry } from '../websocket.js';
 import { parallelResearchService } from './parallel-research-service.js';
 import { aiKeyManager } from './ai-key-manager.js';
+import { generateMcpToken } from './agent-auth.js';
 import type { AgentTask, User } from '@shared/schema';
 
 /**
@@ -100,12 +101,12 @@ export class AgentManager {
         return;
       }
 
-      // Generate fresh MCP token if needed
-      if (!agent.mcpToken) {
-        const token = this.generateMcpToken(agentId);
-        await storage.updateUser(agentId, { mcpToken: token });
-        agent.mcpToken = token;
-      }
+      // A fresh signed token at every start: the agent's process reads it from the database and the
+      // WebSocket door accepts only a token signed by agent-auth, for 24 hours. A stored one is expired
+      // or, from before this, was never signed, and the door answers 401.
+      const token = generateMcpToken(agentId);
+      await storage.updateUser(agentId, { mcpToken: token });
+      agent.mcpToken = token;
 
       // Spawn agent process
       const agentProcess = new AgentProcess(agentId, agent.mcpToken!);
@@ -195,7 +196,7 @@ export class AgentManager {
       try {
         const existingAgent = await storage.getUserByUsername(agentData.username);
         if (!existingAgent) {
-          const token = this.generateMcpToken(agentData.id);
+          const token = generateMcpToken(agentData.id);
           await storage.createUser({
             ...agentData,
             zkpCommitment: `agent_${agentData.id}`,
@@ -208,15 +209,6 @@ export class AgentManager {
         console.error(`❌ Failed to create agent ${agentData.displayName}:`, error);
       }
     }
-  }
-
-  /**
-   * Generate MCP token for agent
-   */
-  private generateMcpToken(agentId: string): string {
-    const timestamp = Date.now();
-    const random = Math.random().toString(36).substring(2);
-    return Buffer.from(`${agentId}:${timestamp}:${random}`).toString('base64');
   }
 
   /**
